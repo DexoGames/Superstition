@@ -1,0 +1,157 @@
+import { doctrineText } from '../sim/religion';
+import { structureDescription, structureLabel } from '../sim/structures';
+import type { Simulation } from '../sim/sim';
+import { EVENTS } from '../sim/types';
+
+export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (id: string) => void }) {
+  const religions = [...sim.religions.values()].sort((a, b) => b.adherents.length - a.adherents.length);
+  const deities = [...sim.deities.values()].sort((a, b) => b.evidence - a.evidence);
+  const unaffiliated = sim.living.filter((a) => !a.religionId).length;
+
+  if (!deities.length) {
+    return (
+      <div className="panel">
+        <p className="empty">
+          Nobody has decided that anything is behind the weather yet. They are still just people
+          getting rained on.
+          <br />
+          <br />
+          Gods come from events that resist explanation — lightning, quakes, rainbows. The
+          strangest thing you can do is the fastest way to be believed in.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="panel">
+      <h4>Sects — {sim.living.length - unaffiliated} of {sim.living.length} people</h4>
+      {religions.length === 0 && (
+        <p className="empty">
+          Beliefs exist but nobody has organised around one yet. A sect forms when{' '}
+          {sim.params.congregationSize} people keep the same rule at the same time.
+        </p>
+      )}
+
+      {religions.map((religion) => {
+        const deity = sim.deities.get(religion.deityId);
+        const prophet = religion.prophetId ? sim.agentsById.get(religion.prophetId) : null;
+        const clauses = doctrineText(sim, religion);
+        const sermon = religion.sermons[religion.sermons.length - 1];
+
+        return (
+          <div key={religion.id} className="card" style={{ borderLeftColor: religion.colour }}>
+            <h3>{religion.name}</h3>
+            <div className="sub">
+              {religion.adherents.length} adherents · {religion.ritesPerformed} rites kept
+              {religion.schismOf ? ' · broke away' : ''}
+              {prophet && (
+                <>
+                  {' '}· voice of{' '}
+                  <a className="link" onClick={() => onSelect(prophet.id)}>
+                    {prophet.name}
+                  </a>
+                </>
+              )}
+            </div>
+
+            <div className="sub" style={{ marginTop: 6 }}>
+              {religion.entrenchment > 0.75
+                ? 'Nobody alive remembers it being in question.'
+                : religion.entrenchment > 0.4
+                  ? 'Settled, mostly.'
+                  : 'Still an argument.'}
+            </div>
+            <div className="bar warm">
+              <i style={{ width: `${religion.entrenchment * 100}%` }} />
+            </div>
+
+            {religion.creed && <p className="creed">“{religion.creed}”</p>}
+
+            {clauses.map((clause, i) => (
+              <div key={i} className={`clause${clause.startsWith('Never') ? ' avoid' : ''}`}>
+                <span className="mark">{i + 1}</span>
+                <span>{clause}</span>
+              </div>
+            ))}
+
+            {sermon && (
+              <>
+                <h4 style={{ marginTop: 12 }}>Last sermon</h4>
+                <p className="testimony">
+                  {sermon.text}
+                  <br />
+                  <span className="sub">— {sermon.prophet}</span>
+                </p>
+              </>
+            )}
+
+            {deity && (
+              <div className="sub" style={{ marginTop: 8 }}>
+                They pray to {deity.name}.
+              </div>
+            )}
+          </div>
+        );
+      })}
+
+      {sim.structures.length > 0 && (
+        <>
+          <h4>Places</h4>
+          {[...sim.structures]
+            .sort((a, b) => a.builtTick - b.builtTick)
+            .map((structure) => {
+              const religion = structure.religionId
+                ? sim.religions.get(structure.religionId)
+                : null;
+              return (
+                <div
+                  key={structure.id}
+                  className="card"
+                  style={{
+                    borderLeftColor:
+                      structure.kind === 'forbidden' ? '#b4574a'
+                      : structure.kind === 'decoy' ? '#c9b98f'
+                      : structure.kind === 'ward' ? '#b4574a'
+                      : religion?.colour ?? '#8a8578',
+                  }}
+                >
+                  <h3 style={{ fontSize: 14 }}>{structureLabel(structure)}</h3>
+                  <div className="sub">{structureDescription(structure)}</div>
+                  {religion && <div className="sub">Kept by {religion.name}.</div>}
+                </div>
+              );
+            })}
+        </>
+      )}
+
+      <h4>The pantheon</h4>
+      {deities.map((deity) => (
+        <div key={deity.id} className="card">
+          <h3>{deity.name}</h3>
+          <div className="sub">{deity.epithets.join(' · ')}</div>
+          {deity.mortalId && (
+            <div className="sub" style={{ color: 'var(--gold)' }}>
+              Was a person here, once.
+            </div>
+          )}
+          {deity.description && <p className="creed">{deity.description}</p>}
+          <div className="sub" style={{ marginTop: 6 }}>
+            Blamed or thanked for: {deity.domains.map((d) => EVENTS[d].label.toLowerCase()).join(', ')}
+          </div>
+          <div className="sub">
+            {deity.temperament > 0.2
+              ? 'Thought to be generous.'
+              : deity.temperament < -0.2
+                ? 'Thought to be dangerous.'
+                : 'Thought to be unpredictable.'}
+            {deity.absorbed.length > 0 && ` Was also ${deity.absorbed.join(', ')}.`}
+          </div>
+          <div className="bar warm">
+            <i style={{ width: `${Math.min(100, deity.evidence * 2)}%` }} />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}

@@ -1,0 +1,173 @@
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Simulation } from './sim/sim';
+import { MAX_FAVOUR, type PowerDef } from './sim/powers';
+import { seasonName } from './sim/weather';
+import type { LlmLayer } from './sim/llm';
+import { WorldCanvas } from './ui/WorldCanvas';
+import { WeatherControls } from './ui/WeatherControls';
+import { PantheonPanel } from './ui/PantheonPanel';
+import { AgentInspector } from './ui/AgentInspector';
+import { Chronicle, formatTick } from './ui/Chronicle';
+import { SignsPanel } from './ui/SignsPanel';
+import { SagaPanel } from './ui/SagaPanel';
+
+const SPEEDS = [0, 10, 30, 80];
+const SPEED_LABEL = ['❙❙', '1×', '3×', '8×'];
+
+type Tab = 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
+
+export default function App() {
+  const sim = useMemo(() => new Simulation(), []);
+  const llmRef = useRef<LlmLayer | null>(null);
+  if (!llmRef.current) llmRef.current = sim.attachLlm();
+
+  const version = useSyncExternalStore(sim.subscribe, sim.getVersion);
+  const [speed, setSpeed] = useState(1);
+  const [power, setPower] = useState<PowerDef | null>(null);
+  const [tab, setTab] = useState<Tab>('faiths');
+
+  // Simulation clock, decoupled from rendering. The canvas draws whenever the
+  // browser paints; the sim advances by wall time regardless.
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+
+  useEffect(() => {
+    let last = performance.now();
+    let carry = 0;
+
+    // Driven by a timer rather than by animation frames: the village should not
+    // stop living because the window is not currently being painted.
+    const id = setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(0.5, (now - last) / 1000);
+      last = now;
+      const rate = SPEEDS[speedRef.current];
+      if (rate === 0) return;
+      carry += dt * rate;
+      const ticks = Math.floor(carry);
+      carry -= ticks;
+      if (ticks > 0) sim.advance(Math.min(ticks, 400));
+    }, 50);
+
+    return () => clearInterval(id);
+  }, [sim]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        e.preventDefault();
+        setSpeed((s) => (s === 0 ? 1 : 0));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const believers = sim.living.filter((a) => a.beliefs.length > 0).length;
+
+  return (
+    <div className="app" data-version={version}>
+      <div className="stage">
+        <div className="status">
+          <div className="title">Superstition</div>
+
+          <div className="stat">
+            <b>{formatTick(sim.tick)}</b>
+            <span>{seasonName(sim.weather.season)}</span>
+          </div>
+          <div className="stat">
+            <b>{sim.living.length}</b>
+            <span>alive</span>
+          </div>
+          <div className="stat">
+            <b>
+              {believers}/{sim.living.length}
+            </b>
+            <span>believe something</span>
+          </div>
+          <div className="stat">
+            <b>{sim.deities.size}</b>
+            <span>gods</span>
+          </div>
+          <div className="stat">
+            <b>{sim.religions.size}</b>
+            <span>sects</span>
+          </div>
+          <div className="stat">
+            <b>{Math.floor(sim.favour)}</b>
+            <span>favour of {MAX_FAVOUR}</span>
+          </div>
+
+          {sim.inCrisis && (
+            <div className="stat crisis">
+              <b>Crisis</b>
+              <span>doctrine is loose</span>
+            </div>
+          )}
+
+          <div className="spacer" />
+
+          <div className="speeds">
+            {SPEED_LABEL.map((label, i) => (
+              <button key={label} className={speed === i ? 'on' : ''} onClick={() => setSpeed(i)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <WorldCanvas
+          sim={sim}
+          power={power}
+          onInvoke={(pos) => {
+            if (!power) return;
+            if (sim.invoke(power.id, pos)) {
+              sim.bump();
+              if (sim.favour < power.cost) setPower(null);
+            }
+          }}
+          onSelect={(agent) => {
+            sim.selectedId = agent?.id ?? null;
+            if (agent) setTab('soul');
+            sim.bump();
+          }}
+        />
+
+        <WeatherControls favour={sim.favour} selected={power} onSelect={setPower} />
+      </div>
+
+      <div className="side">
+        <div className="tabs">
+          {(
+            [
+              ['faiths', 'Faiths'],
+              ['soul', 'Soul'],
+              ['saga', 'Saga'],
+              ['chronicle', 'Chronicle'],
+              ['signs', 'Signs'],
+            ] as const
+          ).map(([key, label]) => (
+            <button key={key} className={tab === key ? 'on' : ''} onClick={() => setTab(key)}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {tab === 'faiths' && (
+          <PantheonPanel
+            sim={sim}
+            onSelect={(id) => {
+              sim.selectedId = id;
+              setTab('soul');
+              sim.bump();
+            }}
+          />
+        )}
+        {tab === 'soul' && <AgentInspector sim={sim} agent={sim.selected} />}
+        {tab === 'saga' && <SagaPanel sim={sim} />}
+        {tab === 'chronicle' && <Chronicle sim={sim} />}
+        {tab === 'signs' && <SignsPanel sim={sim} llm={llmRef.current} />}
+      </div>
+    </div>
+  );
+}

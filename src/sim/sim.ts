@@ -1,0 +1,858 @@
+import { Rng, clamp01, dist, nextId, resetIds } from './rng';
+import { World } from './world';
+import { initialWeather, rollNaturalEvent, stepWeather } from './weather';
+import { FAVOUR_REGEN, MAX_FAVOUR, POWER_BY_ID, type PowerId } from './powers';
+import { PRACTICES } from './practices';
+import { makeAgent, updateAgent } from './agent';
+import { LlmLayer } from './llm';
+import {
+  beliefClause,
+  beliefText,
+  converse,
+  decayBeliefs,
+  makeBelief,
+  perceiveEvent,
+  resolveExpectations,
+  type BeliefContext,
+} from './beliefs';
+import { ensureDeity, euhemerise, updateFaiths, updateRites } from './religion';
+import { record, sift } from './story';
+import {
+  decoyStruck,
+  structureDescription,
+  structureEffects,
+  structureLabel,
+  updateStructures,
+} from './structures';
+import {
+  EVENTS,
+  type Agent,
+  type Belief,
+  type ChronicleEntry,
+  type ChronicleKind,
+  type Deity,
+  type EventKind,
+  type GroupAct,
+  type Link,
+  type Mote,
+  type PracticeId,
+  type Religion,
+  type Structure,
+  type SimParams,
+  type Arc,
+  type StatSample,
+  type StoryRecord,
+  type Vec,
+  type WeatherState,
+  type WorldEvent,
+} from './types';
+
+export const DEFAULT_PARAMS: SimParams = {
+  superstitionRate: 0.13,
+  transmissionRate: 0.7,
+  attributionWindow: 40,
+  expectationWindow: 110,
+  congregationSize: 5,
+  populationCap: 44,
+  naturalEventRate: 0.055,
+  mutationRate: 0.08,
+};
+
+const START_POPULATION = 22;
+const FAITH_INTERVAL = 40;
+const STAT_INTERVAL = 25;
+const EVENT_FADE = 70;
+const MOTE_FADE = 26;
+const LINK_FADE = 30;
+const GROUP_FADE = 36;
+
+export interface ActiveEvent extends WorldEvent {
+  born: number;
+}
+
+export class Simulation {
+  seed: number;
+  rng: Rng;
+  world: World;
+  weather: WeatherState;
+  params: SimParams = { ...DEFAULT_PARAMS };
+
+  tick = 0;
+  agents: Agent[] = [];
+  agentsById = new Map<string, Agent>();
+  deities = new Map<string, Deity>();
+  religions = new Map<string, Religion>();
+  structures: Structure[] = [];
+  /** Where each kind of disaster last landed, so markers can be put up there. */
+  lastStrike: Partial<Record<EventKind, Vec>> = {};
+  religionsFounded = 0;
+
+  activeEvents: ActiveEvent[] = [];
+  motes: Mote[] = [];
+  links: Link[] = [];
+  groupActs: GroupAct[] = [];
+  chronicle: ChronicleEntry[] = [];
+  scripture: { tick: number; title: string; text: string }[] = [];
+  /** Structured log for story sifting, alongside the prose chronicle. */
+  story: StoryRecord[] = [];
+  saga: Arc[] = [];
+  toldArcs = new Set<string>();
+  stats: StatSample[] = [];
+
+  favour = 45;
+  selectedId: string | null = null;
+  riteFlash: { pos: Vec; until: number; colour: string } | null = null;
+  shake = 0;
+
+  /** Per event kind: how many were the player's doing, and how many were weather. */
+  causedByGod: Partial<Record<EventKind, number>> = {};
+  causedByNature: Partial<Record<EventKind, number>> = {};
+  powersUsed = 0;
+
+  /**
+   * A slow reading of how badly life is going, against an even slower baseline.
+   * When it runs well above that baseline the faiths come loose - which is the
+   * player's real lever over an entrenched religion.
+   */
+  hardship = 0.2;
+  hardshipBaseline = 0.2;
+  crisisSince: number | null = null;
+  recentDeaths = 0;
+
+  llm: LlmLayer | null = null;
+
+  version = 0;
+  private listeners = new Set<() => void>();
+  private ctx: BeliefContext;
+
+  constructor(seed = Math.floor(Math.random() * 1e9)) {
+    resetIds();
+    this.seed = seed;
+    this.rng = new Rng(seed);
+    this.world = new World(this.rng);
+    this.weather = initialWeather();
+    this.ctx = this.makeContext();
+    this.populate();
+  }
+
+  // ------------------------------------------------------------- lifecycle
+
+  private populate(): void {
+    const settlement = this.world.findSettlement(this.rng);
+    for (let i = 0; i < START_POPULATION; i++) {
+      const pos = this.scatterNear(settlement, 6);
+      const agent = makeAgent(this.rng, this.world, pos);
+      this.agents.push(agent);
+      this.agentsById.set(agent.id, agent);
+    }
+    this.note('life', `${START_POPULATION} people live here. They believe nothing in particular.`);
+  }
+
+  private scatterNear(centre: Vec, radius: number): Vec {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const p = {
+        x: centre.x + this.rng.range(-radius, radius),
+        y: centre.y + this.rng.range(-radius, radius),
+      };
+      if (this.world.inBounds(p) && !this.world.isWater(p)) return p;
+    }
+    return this.world.randomLand(this.rng);
+  }
+
+  attachLlm(): LlmLayer {
+    this.llm = new LlmLayer(this);
+    void this.llm.probe().then(() => this.bump());
+    return this.llm;
+  }
+
+  // ------------------------------------------------------------------ tick
+
+  step(): void {
+    this.tick += 1;
+    this.favour = Math.min(MAX_FAVOUR, this.favour + FAVOUR_REGEN);
+    this.shake *= 0.92;
+
+    // In a crisis people reach harder for explanations, which is exactly when
+    // new doctrine gets invented.
+    this.params.superstitionRate = DEFAULT_PARAMS.superstitionRate * (this.inCrisis ? 1.6 : 1);
+
+    stepWeather(this.weather, this.rng);
+    this.world.update(this.weather.rain, this.weather.temp, this.rng);
+
+    const natural = rollNaturalEvent(this.weather, this.world, this.rng, this.params.naturalEventRate);
+    if (natural) {
+      this.emit(natural.kind, natural.pos, natural.radius, natural.magnitude, false);
+    }
+
+    for (const agent of this.agents) {
+      if (!agent.alive) continue;
+      updateAgent(this, agent);
+      structureEffects(this, agent);
+      resolveExpectations(this.ctx, agent);
+      for (const lost of decayBeliefs(agent)) {
+        // Only worth remembering if they really held it once.
+        if (lost.hits < 2 || this.tick - lost.bornTick < 800) continue;
+        record(this, 'belief_lost', {
+          actor: agent.id,
+          actorName: agent.name,
+          lineage: lost.lineage,
+          detail: `${this.beliefClause(lost)}.`,
+        });
+        this.note('belief', `${agent.name} has stopped saying that ${this.beliefClause(lost)}.`);
+      }
+      this.maybeZeal(agent);
+      if (agent.health <= 0) this.kill(agent);
+    }
+
+    this.socialPass();
+    updateRites(this);
+
+    if (this.tick % FAITH_INTERVAL === 0) updateFaiths(this);
+    if (this.tick % 120 === 0) updateStructures(this);
+    if (this.tick % STAT_INTERVAL === 0) this.sample();
+    if (this.tick % 260 === 0) this.maybeBirth();
+    if (this.tick % 300 === 0) sift(this);
+    if (this.tick % 50 === 0) this.readHardship();
+
+    this.activeEvents = this.activeEvents.filter((e) => this.tick - e.born < EVENT_FADE);
+    this.motes = this.motes.filter((m) => this.tick - m.born < MOTE_FADE);
+    this.links = this.links.filter((l) => this.tick - l.born < LINK_FADE);
+    this.groupActs = this.groupActs.filter((g) => this.tick - g.born < GROUP_FADE);
+    if (this.riteFlash && this.tick > this.riteFlash.until) this.riteFlash = null;
+  }
+
+  /** Drive the sim from a rAF loop. `ticks` is however many the speed calls for. */
+  advance(ticks: number): void {
+    for (let i = 0; i < ticks; i++) this.step();
+    if (ticks > 0) this.bump();
+  }
+
+  /**
+   * Hardship, and the crisis it can tip into.
+   *
+   * A settled faith explains everything that happens, right up until too much
+   * happens. Then the explanations stop covering the facts and the whole thing
+   * comes loose - which is when doctrine can actually change.
+   */
+  private readHardship(): void {
+    const living = this.living;
+    if (!living.length) return;
+
+    const avgFood = living.reduce((acc, a) => acc + a.needs.food, 0) / living.length;
+    const avgSafety = living.reduce((acc, a) => acc + a.needs.safety, 0) / living.length;
+    const stress = clamp01(
+      (1 - avgFood) * 0.55 + (1 - avgSafety) * 0.35 + Math.min(1, this.recentDeaths / 3) * 0.4,
+    );
+    this.recentDeaths *= 0.6;
+
+    this.hardship += (stress - this.hardship) * 0.06;
+    this.hardshipBaseline += (this.hardship - this.hardshipBaseline) * 0.004;
+
+    const shaken = this.hardship > this.hardshipBaseline * 1.55 + 0.08;
+    if (shaken && this.crisisSince === null) {
+      this.crisisSince = this.tick;
+      this.note(
+        'faith',
+        'The rite has not kept them fed. People have started asking what the rule is even for.',
+      );
+    } else if (!shaken && this.crisisSince !== null && this.tick - this.crisisSince > 600) {
+      this.crisisSince = null;
+      this.note('faith', 'Things are easier again. What people settled on during the bad stretch is what they keep.');
+    }
+  }
+
+  get inCrisis(): boolean {
+    return this.crisisSince !== null;
+  }
+
+  /**
+   * A belief that has just been answered, and answered convincingly, does not
+   * stay in one head. Its holder goes looking for someone to tell.
+   */
+  private maybeZeal(agent: Agent): void {
+    if (agent.news) return;
+    for (const belief of agent.beliefs) {
+      if (belief.confidence < 0.78) continue;
+      if (this.tick - belief.lastReinforced > 4) continue;
+      if (!this.rng.chance(0.35 * (0.3 + agent.traits.charisma))) continue;
+      this.carryNews(agent, belief);
+      return;
+    }
+  }
+
+  carryNews(agent: Agent, belief: Belief): void {
+    agent.news = { beliefId: belief.id, told: [], until: this.tick + 420 };
+    agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + 200 };
+    this.note('belief', `${agent.name} goes looking for someone to tell.`);
+  }
+
+  /** Result of an evangelist actually reaching someone. */
+  tellNews(speaker: Agent, listener: Agent, spread: Belief | null): void {
+    this.links.push({
+      from: { ...speaker.pos },
+      to: { ...listener.pos },
+      born: this.tick,
+      colour: spread ? '#d9a441' : '#5c6672',
+      kind: 'news',
+    });
+    if (!spread) {
+      this.note('belief', `${speaker.name} tells ${listener.name}, who is unmoved.`);
+      return;
+    }
+    const line = this.beliefLine(spread);
+    listener.says = { text: truncate(line, 74), until: this.tick + 160 };
+    this.note('belief', `${speaker.name} reaches ${listener.name}, breathless: ${line}`);
+  }
+
+  // -------------------------------------------------------------- rendering
+
+  spawnMote(agent: Agent, practice: PracticeId): void {
+    if (this.motes.length > 140) return;
+    const loud = agent.beliefs.some((b) => b.practice === practice && b.confidence > 0.3);
+    const religion = agent.religionId ? this.religions.get(agent.religionId) : null;
+    this.motes.push({
+      pos: { x: agent.pos.x, y: agent.pos.y },
+      glyph: PRACTICES[practice].glyph,
+      born: this.tick,
+      colour: loud ? religion?.colour ?? '#d9a441' : '#7d8794',
+      loud,
+    });
+  }
+
+  spawnGroupAct(initiator: Agent, joiners: Agent[], practice: PracticeId): void {
+    const all = [initiator, ...joiners];
+    const centre = all.reduce(
+      (acc, a) => ({ x: acc.x + a.pos.x / all.length, y: acc.y + a.pos.y / all.length }),
+      { x: 0, y: 0 },
+    );
+    this.groupActs.push({
+      centre,
+      members: all.map((a) => ({ ...a.pos })),
+      born: this.tick,
+      practice,
+    });
+    if (all.length >= 3) {
+      this.note(
+        'rite',
+        `${all.length} of them ${PRACTICES[practice].phrase} together over ${placeName(this.world, centre)}, following ${initiator.name}.`,
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------- events
+
+  emit(
+    kind: EventKind,
+    pos: Vec,
+    radius: number,
+    magnitude: number,
+    divine: boolean,
+    subjectId?: string,
+  ): WorldEvent {
+    const event: WorldEvent = {
+      id: nextId('e'),
+      tick: this.tick,
+      kind,
+      pos: { ...pos },
+      radius,
+      magnitude: clamp01(magnitude),
+      divine,
+      subjectId,
+    };
+
+    if (divine) this.causedByGod[kind] = (this.causedByGod[kind] ?? 0) + 1;
+    else this.causedByNature[kind] = (this.causedByNature[kind] ?? 0) + 1;
+
+    if (EVENTS[kind].valence < -0.3) {
+      this.lastStrike[kind] = { ...event.pos };
+      decoyStruck(this, kind, event.pos);
+    }
+
+    this.applyPhysics(event);
+    this.activeEvents.push({ ...event, born: this.tick });
+
+    // Villagers cannot tell a divine event from a natural one. Neither can the
+    // chronicle - it only records that the sky did something.
+    if (kind !== 'birth' && kind !== 'death') {
+      this.note(divine ? 'divine' : 'event', `${capitalise(EVENTS[kind].phrase)} over ${placeName(this.world, event.pos)}.`);
+    }
+
+    for (const agent of this.agents) {
+      if (!agent.alive) continue;
+      perceiveEvent(this.ctx, agent, event);
+    }
+
+    return event;
+  }
+
+  private applyPhysics(event: WorldEvent): void {
+    const { world, weather } = this;
+    const { pos, radius, magnitude: m } = event;
+
+    const nearby = (r: number) =>
+      this.agents.filter((a) => a.alive && dist(a.pos, pos) < r);
+
+    switch (event.kind) {
+      case 'rain':
+      case 'storm': {
+        world.splash(pos, radius, (t, f) => {
+          t.moisture = clamp01(t.moisture + 0.5 * f * m);
+          t.scorch = Math.max(0, t.scorch - 0.3 * f);
+        });
+        weather.rain = clamp01(weather.rain + 0.3 * m);
+        weather.cloud = clamp01(weather.cloud + 0.25 * m);
+        if (event.kind === 'storm') weather.wind = clamp01(weather.wind + 0.4 * m);
+        break;
+      }
+      case 'lightning': {
+        world.splash(pos, 2, (t, f) => {
+          t.scorch = clamp01(t.scorch + f * m);
+          t.food = clamp01(t.food - f * m * 0.8);
+        });
+        this.shake = Math.max(this.shake, 0.6 * m);
+        for (const a of nearby(2.2)) {
+          a.health = clamp01(a.health - 0.55 * m);
+          a.needs.safety = 0;
+          if (a.health <= 0) this.kill(a, 'struck');
+        }
+        break;
+      }
+      case 'hail': {
+        world.splash(pos, radius, (t, f) => { t.food = clamp01(t.food - 0.35 * f * m); });
+        for (const a of nearby(radius)) a.health = clamp01(a.health - 0.05 * m);
+        break;
+      }
+      case 'frost': {
+        world.splash(pos, radius, (t, f) => { t.food = clamp01(t.food - 0.45 * f * m); });
+        for (const a of nearby(radius)) a.needs.warmth = clamp01(a.needs.warmth - 0.25 * m);
+        weather.forced = { moisture: 0, temp: -0.7 * m, ticks: 400 };
+        break;
+      }
+      case 'heat': {
+        world.splash(pos, radius, (t, f) => { t.moisture = clamp01(t.moisture - 0.25 * f * m); });
+        weather.forced = { moisture: -0.4 * m, temp: 0.7 * m, ticks: 500 };
+        break;
+      }
+      case 'drought': {
+        world.splash(pos, radius, (t, f) => {
+          t.moisture = clamp01(t.moisture - 0.6 * f * m);
+          t.food = clamp01(t.food - 0.3 * f * m);
+        });
+        weather.forced = { moisture: -1 * m, temp: 0.3 * m, ticks: 700 };
+        break;
+      }
+      case 'quake': {
+        this.shake = Math.max(this.shake, m);
+        for (const a of nearby(radius)) {
+          a.health = clamp01(a.health - 0.12 * m);
+          a.needs.safety = 0;
+        }
+        for (const s of this.structures) {
+          if (s.kind !== 'forbidden' && dist(s.pos, pos) < radius) {
+            s.size = Math.max(0.3, s.size - m);
+          }
+        }
+        break;
+      }
+      case 'bounty': {
+        world.splash(pos, radius, (t, f) => {
+          if (t.terrain === 'grass' || t.terrain === 'forest') t.food = clamp01(t.food + 0.9 * f * m);
+        });
+        break;
+      }
+      case 'blight':
+      case 'fire': {
+        world.splash(pos, radius, (t, f) => {
+          t.food = clamp01(t.food - 0.85 * f * m);
+          if (event.kind === 'fire') t.scorch = clamp01(t.scorch + f * m);
+        });
+        break;
+      }
+      case 'wind': {
+        weather.wind = clamp01(weather.wind + 0.5 * m);
+        for (const a of nearby(radius)) {
+          a.pos.x += (a.pos.x - pos.x) * 0.02 * m;
+          a.pos.y += (a.pos.y - pos.y) * 0.02 * m;
+        }
+        break;
+      }
+      case 'fog': {
+        weather.cloud = clamp01(weather.cloud + 0.4 * m);
+        break;
+      }
+      // sunbeam, rainbow, death, birth and illness change nothing in the world.
+      default:
+        break;
+    }
+  }
+
+  /** God powers. The only thing the player can actually do. */
+  invoke(powerId: PowerId, pos: Vec): boolean {
+    const power = POWER_BY_ID[powerId];
+    if (!power || this.favour < power.cost) return false;
+    this.favour -= power.cost;
+    this.powersUsed += 1;
+    this.emit(power.kind, pos, power.radius, power.magnitude, true);
+    return true;
+  }
+
+  // ------------------------------------------------------------------ life
+
+  private kill(agent: Agent, cause = 'gave out'): void {
+    if (!agent.alive) return;
+    agent.alive = false;
+    agent.says = null;
+    this.recentDeaths += 1;
+    this.note('life', `${agent.name} ${cause === 'struck' ? 'is killed where they stood' : 'dies'}.`);
+    record(this, 'death', {
+      actor: agent.id,
+      actorName: agent.name,
+      detail: cause === 'struck' ? `${agent.name} was killed where they stood.` : `${agent.name} died.`,
+      divine: cause === 'struck',
+    });
+    euhemerise(this, agent);
+    this.emit('death', agent.pos, 5, 0.9, false, agent.id);
+    if (this.selectedId === agent.id) this.selectedId = null;
+  }
+
+  private maybeBirth(): void {
+    const living = this.agents.filter((a) => a.alive);
+    if (living.length >= this.params.populationCap || living.length < 2) return;
+
+    const candidates = living.filter((a) => a.needs.food > 0.55 && a.age > 400 && a.health > 0.6);
+    if (candidates.length < 2) return;
+
+    const parentA = this.rng.pick(candidates);
+    const parentB = this.rng.weighted(
+      candidates.filter((a) => a.id !== parentA.id),
+      (a) => 1 / (1 + dist(a.pos, parentA.pos)),
+    );
+    if (!parentB || dist(parentA.pos, parentB.pos) > 6) return;
+
+    const child = makeAgent(this.rng, this.world, parentA.pos, [parentA, parentB]);
+    // Children are born into a faith. Vertical transmission is how a religion
+    // outlives the people who invented it.
+    for (const parent of [parentA, parentB]) {
+      for (const belief of parent.beliefs) {
+        if (belief.confidence < 0.45 || this.rng.chance(0.35)) continue;
+        child.beliefs.push({
+          ...belief,
+          id: nextId('b'),
+          confidence: belief.confidence * 0.6,
+          hits: 0,
+          misses: 0,
+          schedule: [],
+          missRate: 0.15,
+          bornTick: this.tick,
+        });
+        if (belief.deityId && !child.deityIds.includes(belief.deityId)) {
+          child.deityIds.push(belief.deityId);
+        }
+      }
+    }
+    this.agents.push(child);
+    this.agentsById.set(child.id, child);
+    parentA.needs.food -= 0.25;
+    parentB.needs.food -= 0.25;
+    this.note('life', `${child.name} is born to ${parentA.name} and ${parentB.name}.`);
+    this.emit('birth', child.pos, 4, 0.7, false, child.id);
+  }
+
+  private socialPass(): void {
+    const living = this.agents.filter((a) => a.alive);
+    // A handful of encounters per tick keeps gossip flowing without making the
+    // whole village talk to itself at once.
+    const encounters = Math.max(1, Math.floor(living.length / 6));
+    for (let i = 0; i < encounters; i++) {
+      const speaker = living[this.rng.int(living.length)];
+      if (!speaker || this.tick - speaker.lastConverse < 30) continue;
+      const listener = this.rng.weighted(
+        living.filter((a) => a.id !== speaker.id && dist(a.pos, speaker.pos) < 4),
+        (a) => 1 + a.traits.conformity,
+      );
+      if (!listener) continue;
+      const spread = converse(this.ctx, speaker, listener);
+      if (spread) {
+        const line = this.beliefLine(spread);
+        listener.says = { text: truncate(line, 74), until: this.tick + 160 };
+        this.links.push({
+          from: { ...speaker.pos },
+          to: { ...listener.pos },
+          born: this.tick,
+          colour: '#8fb3d9',
+          kind: 'convert',
+        });
+        this.note('belief', `${speaker.name} convinces ${listener.name}: ${line}`);
+        record(this, 'conversion', {
+          actor: speaker.id,
+          actorName: speaker.name,
+          subject: listener.id,
+          subjectName: listener.name,
+          lineage: spread.lineage,
+          detail: `${speaker.name} brought ${listener.name} round.`,
+        });
+      }
+    }
+  }
+
+  // ----------------------------------------------------------- doctrine/LLM
+
+  /** A prophet's sermon becomes a real belief that real people then act on. */
+  revealDoctrine(
+    religion: Religion,
+    prophet: Agent,
+    practice: PracticeId,
+    outcome: EventKind,
+    mode: 'do' | 'avoid',
+    why: string | null,
+  ): void {
+    const belief = makeBelief(this.ctx, prophet, practice, outcome, religion.deityId, 0.75, EVENTS[outcome].valence);
+    belief.mode = mode;
+    belief.revealed = true;
+    belief.confidence = 0.62;
+    prophet.beliefs.push(belief);
+
+    let taken = 0;
+    for (const id of religion.adherents) {
+      const adherent = this.agentsById.get(id);
+      if (!adherent?.alive || adherent.id === prophet.id) continue;
+      const accepts = clamp01(
+        0.35 + adherent.traits.conformity * 0.5 + adherent.devotion * 0.3 - adherent.traits.skepticism * 0.4,
+      );
+      if (!this.rng.chance(accepts)) continue;
+      adherent.beliefs.push({
+        ...belief,
+        id: nextId('b'),
+        confidence: 0.45,
+        revealed: true,
+      });
+      if (!adherent.deityIds.includes(religion.deityId)) adherent.deityIds.push(religion.deityId);
+      taken += 1;
+    }
+
+    if (!religion.doctrine.includes(belief.lineage)) {
+      religion.doctrine = [belief.lineage, ...religion.doctrine].slice(0, 4);
+    }
+    this.note(
+      'faith',
+      `${prophet.name} adds a rule to ${religion.name}: ${this.beliefLine(belief)}${why ? ` (${why})` : ''} ${taken} take it up.`,
+    );
+    record(this, 'revelation', {
+      actor: prophet.id,
+      actorName: prophet.name,
+      religionId: religion.id,
+      lineage: belief.lineage,
+      detail: `${this.beliefClause(belief)}.`,
+    });
+    this.bump();
+  }
+
+  // ---------------------------------------------------------------- helpers
+
+  beliefContext(): BeliefContext {
+    this.ctx.tick = this.tick;
+    return this.ctx;
+  }
+
+  private makeContext(): BeliefContext {
+    return {
+      tick: this.tick,
+      rng: this.rng,
+      params: this.params,
+      agents: this.agents,
+      deityNameOf: (id) => (id ? this.deities.get(id)?.name ?? null : null),
+      ensureDeity: (agent, event, salience) => ensureDeity(this, agent, event, salience),
+      note: (kind, text) => this.note(kind, text),
+      entrenchmentOf: (agent, belief) => {
+        if (!agent.religionId) return 0;
+        const religion = this.religions.get(agent.religionId);
+        return religion && religion.doctrine.includes(belief.lineage) ? religion.entrenchment : 0;
+      },
+      onFormed: (agent, belief, event) => {
+        const line = this.beliefLine(belief);
+        agent.says = { text: truncate(line, 74), until: this.tick + 200 };
+        this.note(
+          'belief',
+          `${agent.name} ${PRACTICES[belief.practice].phrase}, and then ${EVENTS[event.kind].phrase}. ${line}`,
+        );
+        record(this, 'belief_formed', {
+          actor: agent.id,
+          actorName: agent.name,
+          lineage: belief.lineage,
+          detail: `${this.beliefClause(belief)}.`,
+          divine: event.divine,
+        });
+        this.llm?.testimony(agent, belief, event);
+        if (belief.emotion > 0.36 && !agent.news) this.carryNews(agent, belief);
+      },
+    };
+  }
+
+  beliefLine(belief: Belief): string {
+    return beliefText(belief, this.deityNameFor(belief), this.personNameFor(belief));
+  }
+
+  /** The same belief phrased to sit inside a longer sentence. */
+  beliefClause(belief: Belief): string {
+    return beliefClause(belief, this.deityNameFor(belief), this.personNameFor(belief));
+  }
+
+  /** Only while they are alive: once they die the name belongs to a god. */
+  private personNameFor(belief: Belief): string | null {
+    if (!belief.aboutAgentId) return null;
+    const person = this.agentsById.get(belief.aboutAgentId);
+    return person?.alive ? person.name : null;
+  }
+
+  private deityNameFor(belief: Belief): string | null {
+    return belief.deityId ? this.deities.get(belief.deityId)?.name ?? null : null;
+  }
+
+  /** Structured log entry for the story sifter. */
+  recordStory(kind: StoryRecord['kind'], fields: Omit<StoryRecord, 'id' | 'tick' | 'kind'>): void {
+    record(this, kind, fields);
+  }
+
+  note(kind: ChronicleKind, text: string): void {
+    this.chronicle.push({ tick: this.tick, text, kind });
+    if (this.chronicle.length > 400) this.chronicle.shift();
+  }
+
+  private sample(): void {
+    const living = this.agents.filter((a) => a.alive);
+    const lineages: Record<string, number> = {};
+    let confidenceTotal = 0;
+    let beliefCount = 0;
+    let believers = 0;
+
+    for (const agent of living) {
+      if (agent.beliefs.length) believers += 1;
+      for (const belief of agent.beliefs) {
+        lineages[belief.lineage] = (lineages[belief.lineage] ?? 0) + 1;
+        confidenceTotal += belief.confidence;
+        beliefCount += 1;
+      }
+    }
+
+    this.stats.push({
+      tick: this.tick,
+      population: living.length,
+      believers,
+      avgConfidence: beliefCount ? confidenceTotal / beliefCount : 0,
+      religions: this.religions.size,
+      lineages,
+    });
+    if (this.stats.length > 600) this.stats.shift();
+  }
+
+  /** A one-line reading of what a place is for, used by the panels and by Claude. */
+  structureMeaning(structure: Structure): string {
+    const holder = this.living.find((a) =>
+      a.beliefs.some((b) => b.lineage === structure.lineage),
+    );
+    const belief = holder?.beliefs.find((b) => b.lineage === structure.lineage);
+    return belief
+      ? `${structureDescription(structure)} They say: ${this.beliefLine(belief)}`
+      : structureDescription(structure);
+  }
+
+  structureLabel(structure: Structure): string {
+    return structureLabel(structure);
+  }
+
+  get living(): Agent[] {
+    return this.agents.filter((a) => a.alive);
+  }
+
+  get selected(): Agent | null {
+    return this.selectedId ? this.agentsById.get(this.selectedId) ?? null : null;
+  }
+
+  agentAt(pos: Vec, radius = 1.2): Agent | null {
+    let best: Agent | null = null;
+    let bestD = radius;
+    for (const a of this.agents) {
+      if (!a.alive) continue;
+      const d = dist(a.pos, pos);
+      if (d < bestD) {
+        bestD = d;
+        best = a;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Everything the population currently believes, grouped by idea rather than
+   * by holder. This is the thing the player is actually playing against.
+   */
+  beliefCensus(): {
+    lineage: string;
+    example: Belief;
+    holders: number;
+    confidence: number;
+    text: string;
+  }[] {
+    const groups = new Map<string, { example: Belief; holders: number; total: number }>();
+    for (const agent of this.living) {
+      for (const belief of agent.beliefs) {
+        const entry = groups.get(belief.lineage);
+        if (entry) {
+          entry.holders += 1;
+          entry.total += belief.confidence;
+          if (belief.confidence > entry.example.confidence) entry.example = belief;
+        } else {
+          groups.set(belief.lineage, { example: belief, holders: 1, total: belief.confidence });
+        }
+      }
+    }
+    return [...groups.entries()]
+      .map(([lineage, g]) => ({
+        lineage,
+        example: g.example,
+        holders: g.holders,
+        confidence: g.total / g.holders,
+        text: this.beliefLine(g.example),
+      }))
+      .sort((a, b) => b.holders * b.confidence - a.holders * a.confidence);
+  }
+
+  // ------------------------------------------------------- react integration
+
+  bump(): void {
+    this.version += 1;
+    for (const listener of this.listeners) listener();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getVersion = (): number => this.version;
+}
+
+/** Trim to a whole word, so speech bubbles do not cut off mid-syllable. */
+function truncate(text: string, n: number): string {
+  if (text.length <= n) return text;
+  const cut = text.slice(0, n);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > n * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** Rough compass-and-terrain description, so the chronicle reads like a place. */
+function placeName(world: World, pos: Vec): string {
+  const ns = pos.y < world.height * 0.34 ? 'north' : pos.y > world.height * 0.66 ? 'south' : '';
+  const ew = pos.x < world.width * 0.34 ? 'west' : pos.x > world.width * 0.66 ? 'east' : '';
+  const dir = [ns, ew].filter(Boolean).join('-') || 'middle';
+  const tile = world.atPos(pos);
+  const what =
+    tile?.terrain === 'forest' ? 'woods'
+    : tile?.terrain === 'rock' ? 'rocks'
+    : tile?.terrain === 'sand' ? 'shore'
+    : tile?.terrain === 'water' ? 'water'
+    : 'grass';
+  return `the ${dir} ${what}`;
+}
