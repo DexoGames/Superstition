@@ -3,7 +3,7 @@ type: object
 cluster: agent
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/species.ts
 ---
 
@@ -17,8 +17,8 @@ The constants live in one 60-line file, apart from the logic that reads them, be
 
 Three facts about Vesk bodies do most of the work, and each is a constant here:
 
-- **They cannot synthesise salts.** Brack comes from a handful of mineral seeps (`world.ts:100`, `placeSeeps` — five of them, at least 9 apart). So a few places on the map are quietly necessary to everyone, everybody goes there, and everybody has strong feelings about them long before anybody has a god. This is the mechanism that produces positive place-association without any code that produces positive place-association.
-- **They tire.** Each action declares its own cost (`ActionDef.vigour`, `actions.ts:67`) and only `VIGOUR_RECOVERY` (sleep) gives it back. A village short of food is therefore also a village that cannot build — the two failures compound instead of being independent.
+- **They cannot synthesise salts.** Brack comes from a handful of mineral seeps (`world.ts:124`, `placeSeeps` — eight of them, at least 16 apart). So a few places on the map are quietly necessary to everyone, everybody goes there, and everybody has strong feelings about them long before anybody has a god. This is the mechanism that produces positive place-association without any code that produces positive place-association.
+- **They tire.** Each action declares its own cost (`ActionDef.vigour`, `actions.ts:74`) and only `VIGOUR_RECOVERY` (sleep) gives it back. A village short of food is therefore also a village that cannot build — the two failures compound instead of being independent.
 - **Deprived of brack they lose the thread.** Below `BRACK_BREAKING` they stop working and walk away, usually for good. The others notice, and explain.
 
 ## Shape
@@ -40,12 +40,12 @@ Citations: `src/sim/species.ts:21`, `:31`, `:41`, `:44`, `:55`, `:58`, `:60`
 
 - **owns:** nothing.
 - **owned-by:** nothing — a module of constants, imported directly.
-- **joins:** [Needs](needs-and-traits.md) — every constant here is compared against a field there; `World.placeSeeps` (`world.ts:100`) for where brack is; `SPECIES` is read by `CovenantPanel` for panel copy.
-- **looks-like-but-is-not:** `DEFAULT_PARAMS` (`sim.ts:57`). Those are simulation knobs (event rates, superstition rate); these are biology.
+- **joins:** [Needs](needs-and-traits.md) — every constant here is compared against a field there; `World.placeSeeps` (`world.ts:124`) for where brack is; `SPECIES` is read by `CovenantPanel` for panel copy.
+- **looks-like-but-is-not:** `DEFAULT_PARAMS` (`sim.ts:72`). Those are simulation knobs (event rates, superstition rate); these are biology.
 
 ## If you change this
 
-- **Hits:** the `pressing` urgency thresholds (`agent.ts:204`) — these numbers and those thresholds are one system and must move together; `spare` (`agent.ts:251`); survival across seeds in `test/mechanisms.ts`. Expect **every seed to reshuffle**: changing a constant changes how many `rng` draws happen, so seed-by-seed comparison against a previous run is meaningless. Judge on 8–16 seeds in aggregate.
+- **Hits:** the `urgency` thresholds each score sets for itself (`actions.ts:120`) — these numbers and those thresholds are one system and must move together; `spare` (`actions.ts:762`); survival across seeds in `test/mechanisms.ts`. Expect **every seed to reshuffle**: changing a constant changes how many `rng` draws happen, so seed-by-seed comparison against a previous run is meaningless. Judge on 8–16 seeds in aggregate.
 - **Does not hit:** [Belief](../belief/belief.md), [Deity](../religion/deity.md), or the [Covenant](../runtime/covenant.md). Biology never enters attribution — it only changes what Vesk are doing when something happens to them.
 
 ## Surfaces

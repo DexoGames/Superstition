@@ -5,15 +5,38 @@ import { dreadOf, recordAction, type Dread } from './beliefs';
 import { activitiesIn } from './terms';
 import { isForbidden } from './structures';
 import { facetsFor, isNight, regionAt } from './context';
-import { ACTIONS, PREEMPT, decide, situationOf, type Situation } from './actions';
+import { ACTIONS, PREEMPT, SWITCH_MARGIN, decide, situationOf, type Situation } from './actions';
 import { applyEffects, type Effect } from './effects';
 import { BRACK_BREAKING, BRACK_LOW, DRAIN, VIGOUR_RECOVERY } from './species';
+import { days, perDay } from './time';
 import type { ActionKind, ActivityId, Agent, Vec } from './types';
 import type { Simulation } from './sim';
 import type { World } from './world';
 
-const SPEED = 0.085;
-const GESTURE_CHANCE = 0.05;
+/**
+ * Tiles a Vesk covers in a day.
+ *
+ * Twenty-six, on a map that is now ninety-six across. It used to be seventeen
+ * on a map forty-eight across, so relative to the world they are about a third
+ * less mobile than they were: the far woods are somewhere you decide to go, and
+ * leaving is a real undertaking rather than a stroll.
+ *
+ * Not further than that, though. At eighteen a round trip for water cost half a
+ * day against a drain that empties them in two, so half the village was walking
+ * to the river at any moment and the rest starved doing everyone's work. Being
+ * able to fetch water is not a difficulty setting.
+ *
+ * Note this is *slower on screen* than the old value despite being a larger
+ * number: at 480 ticks to the day it is 0.054 tiles a tick against the old
+ * 0.085, so movement reads as more deliberate, which was the point.
+ */
+const TILES_PER_DAY = 26;
+/** Mood and collective pressure both ease; these are what is left after a day. */
+const DECAY_MOOD = Math.pow(0.67, 1 / days(1));
+const DECAY_PRESSURE = Math.pow(0.37, 1 / days(1));
+const SPEED = perDay(TILES_PER_DAY);
+/** How often a Vesk with nothing else to do fidgets. */
+const GESTURE_CHANCE = perDay(10);
 
 export function makeAgent(rng: Rng, world: World, pos: Vec, parents?: Agent[]): Agent {
   const inherit = (pick: (a: Agent) => number, spread: number) =>
@@ -33,7 +56,7 @@ export function makeAgent(rng: Rng, world: World, pos: Vec, parents?: Agent[]): 
     name: personName(rng),
     pos: { ...pos },
     home: { ...pos },
-    age: parents ? 0 : rng.int(3000),
+    age: parents ? 0 : rng.int(days(15)),
     alive: true,
     health: 1,
     needs: {
@@ -61,15 +84,20 @@ export function makeAgent(rng: Rng, world: World, pos: Vec, parents?: Agent[]): 
     activity: 'talk',
     target: world.randomLand(rng),
     commitUntil: 0,
+    actionSince: 0,
     facing: rng.next() * Math.PI * 2,
+    stride: 0,
+    heading: 0,
     log: [],
     beliefs: [],
+    hunches: [],
+    dread: null,
     expectations: [],
     deityIds: [],
     religionId: null,
     devotion: 0,
     habits,
-    experience: { activities: {}, facets: {}, regions: [], pairs: {} },
+    experience: { activities: {}, facets: {}, regions: [], harm: [], pairs: {} },
     wood: 0,
     homeId: null,
     says: null,
@@ -121,15 +149,17 @@ export function updateAgent(sim: Simulation, agent: Agent): void {
       ACTIONS[agent.action].vigour +
       (agent.action === 'rest' ? VIGOUR_RECOVERY : 0),
   );
-  agent.needs.safety = clamp01(agent.needs.safety + 0.0018);
+  // Fright wears off faster under a roof than out in the open, which is most of
+  // what a house is for as far as a Vesk is concerned.
+  agent.needs.safety = clamp01(agent.needs.safety + perDay(0.36 + shelter * 0.9));
   agent.needs.warmth = clamp01(
     agent.needs.warmth +
-      (temp < 0 ? temp * 0.0035 : 0.003) +
-      shelter * 0.006 -
-      (isNight(sim.tick) ? 0.0022 : 0) -
-      Math.max(0, temp - 0.65) * 0.003,
+      (temp < 0 ? temp * perDay(0.7) : perDay(0.6)) +
+      shelter * perDay(1.2) -
+      (isNight(sim.tick) ? perDay(0.44) : 0) -
+      Math.max(0, temp - 0.65) * perDay(0.6),
   );
-  agent.mood = clamp(agent.mood * 0.998, -1, 1);
+  agent.mood = clamp(agent.mood * DECAY_MOOD, -1, 1);
   // The weight of other people bearing down, easing off when they stop.
   //
   // Slow on purpose. This is an accumulator of standing hostility, not a flash:
@@ -138,18 +168,19 @@ export function updateAgent(sim: Simulation, agent: Agent): void {
   // dead in twelve villages of twelve thousand ticks. At this rate it takes
   // several hundred ticks of a village genuinely closing in on somebody to get
   // anywhere near the part of the curve where anyone comes to harm.
-  agent.pressure = clamp01(agent.pressure * 0.995);
+  agent.pressure = clamp01(agent.pressure * DECAY_PRESSURE);
 
   const starving = agent.needs.food < 0.04 || agent.needs.water < 0.04;
   const freezing = agent.needs.warmth < 0.04;
   const wasting = agent.needs.brack < 0.02;
-  agent.health = clamp01(agent.health + (starving || freezing || wasting ? -0.0026 : 0.0018));
+  agent.health = clamp01(agent.health +
+      (starving || freezing || wasting ? perDay(-0.26) : perDay(0.45)));
 
   // Short of salts, a Vesk starts to come apart: first the shaking, then they
   // simply walk away. The others watch it happen and draw their own conclusions.
   if (agent.needs.brack < BRACK_BREAKING && !agent.strayingSince) {
     agent.strayingSince = sim.tick;
-    agent.feel = { kind: 'fear', until: sim.tick + 300 };
+    agent.feel = { kind: 'fear', until: sim.tick + days(1.5) };
     sim.note('life', `${agent.name} has the shakes, and has stopped answering.`);
     sim.recordStory('straying', {
       actor: agent.id,
@@ -201,8 +232,21 @@ function choose(sim: Simulation, agent: Agent, s: Situation, out: Effect[]): voi
     return;
   }
   // Something else wants them. It only gets them if they are not already
-  // committed, or if it wants them badly enough to break a commitment.
-  if (sim.tick < agent.commitUntil && decision.score < PREEMPT) return;
+  // committed, or if it wants them enough to be worth the walk - which means
+  // *clearly* more, not fractionally more. See SWITCH_MARGIN.
+  //
+  // And walking away from something you have *already arrived at* costs far more
+  // than choosing between two things you have not started, so it takes far more
+  // to justify. Without this a Vesk with both food and water low commutes
+  // between the granary and the river forever: two mouthfuls, and whichever need
+  // is now marginally worse pulls them across the village before they have
+  // finished. They never top up either one and they starve at a full store,
+  // walking the whole time.
+  if (sim.tick < agent.commitUntil) {
+    const current = ACTIONS[agent.action].score(s);
+    const committedHere = agent.target === null ? 2.6 : 1;
+    if (decision.score < Math.max(PREEMPT, current * SWITCH_MARGIN * committedHere)) return;
+  }
 
   setAction(sim, agent, decision.kind, s);
 }
@@ -212,6 +256,7 @@ export function setAction(sim: Simulation, agent: Agent, kind: ActionKind, s?: S
   agent.action = kind;
   agent.target = ACTIONS[kind].target(situation);
   agent.commitUntil = sim.tick + ACTIONS[kind].commit;
+  agent.actionSince = sim.tick;
 }
 
 function release(agent: Agent): void {
@@ -252,8 +297,19 @@ function move(sim: Simulation, agent: Agent): void {
   }
 
   const len = Math.hypot(dx, dy) || 1;
-  const step = SPEED * ACTIONS[agent.action].haste * (agent.wood > 0 ? 0.85 : 1);
-  agent.facing = Math.atan2(dy, dx);
+  // Carrying slows you down, and it should be visible that it does.
+  const load = 1 - Math.min(0.35, agent.wood * 0.1);
+  const step = SPEED * ACTIONS[agent.action].haste * load;
+
+  // Turn toward the heading rather than snapping to it. A village of figures
+  // that pivot instantly reads as a swarm of arrows; one that turns reads as
+  // people.
+  const want = Math.atan2(dy, dx);
+  let turn = want - agent.facing;
+  while (turn > Math.PI) turn -= Math.PI * 2;
+  while (turn < -Math.PI) turn += Math.PI * 2;
+  agent.facing += turn * 0.18;
+  agent.heading = want;
 
   const ux = dx / len;
   const uy = dy / len;
@@ -269,6 +325,7 @@ function move(sim: Simulation, agent: Agent): void {
   for (const next of candidates) {
     if (!sim.world.inBounds(next) || sim.world.isWater(next)) continue;
     if (!standingInside && isForbidden(sim, next, agent)) continue;
+    agent.stride += Math.hypot(next.x - agent.pos.x, next.y - agent.pos.y);
     agent.pos.x = next.x;
     agent.pos.y = next.y;
     return;
@@ -347,7 +404,19 @@ export function notablesNear(sim: Simulation, agent: Agent): string[] {
  * gatherings - and keeps giving the player something to answer.
  */
 function gesture(sim: Simulation, agent: Agent): void {
-  if (!sim.rng.chance(GESTURE_CHANCE)) return;
+  /**
+   * Somebody frightened of something specific does not fidget at their usual
+   * rate, and does not reach for their usual fidget. They try things - and by
+   * preference things they have hardly ever done, because whatever they have
+   * been doing all their lives has plainly not been keeping them safe.
+   *
+   * This is the behaviour that makes the ward path in beliefs.ts mean anything:
+   * without it a frightened Vesk performs exactly the same acts as a calm one,
+   * and the thing that gets the credit for their survival is whatever they
+   * happened to do most, which is nothing at all interesting.
+   */
+  const frightened = agent.dread !== null;
+  if (!sim.rng.chance(frightened ? GESTURE_CHANCE * 4 : GESTURE_CHANCE)) return;
 
   const taboo = dreadOf(agent);
   // Rites worth keeping up: things they believe bring good, and things they
@@ -369,7 +438,16 @@ function gesture(sim: Simulation, agent: Agent): void {
 
   const options = agent.habits.filter((h) => !taboo.activities.has(h));
   if (!options.length) return;
-  perform(sim, agent, sim.rng.pick(options), false);
+  if (!frightened) {
+    perform(sim, agent, sim.rng.pick(options), false);
+    return;
+  }
+  // Reaching for the unfamiliar. Weighted by how *little* they have done it.
+  const chosen = sim.rng.weighted(
+    options,
+    (h) => 1 / (1 + (agent.experience.activities[h] ?? 0) * 0.5),
+  );
+  perform(sim, agent, chosen ?? sim.rng.pick(options), false);
 }
 
 /**
@@ -390,11 +468,11 @@ function transgress(sim: Simulation, agent: Agent): void {
 
   const nerve =
     0.2 + agent.traits.skepticism * 0.7 - agent.traits.piety * 0.4 + (1 - agent.health) * 0.3;
-  if (!sim.rng.chance(0.0014 * Math.max(0.05, nerve))) return;
+  if (!sim.rng.chance(perDay(0.28) * Math.max(0.05, nerve))) return;
 
   const activity = sim.rng.pick(forbidden);
   perform(sim, agent, activity, true);
-  agent.says = { text: `I ${ACTIVITIES[activity].label}. Nothing happened.`, until: sim.tick + 200 };
+  agent.says = { text: `I ${ACTIVITIES[activity].label}. Nothing happened.`, until: sim.tick + days(1) };
   sim.note(
     'belief',
     `${agent.name} ${ACTIVITIES[activity].verb} in plain sight, which is forbidden. Everyone waits to see what follows.`,

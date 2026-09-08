@@ -28,6 +28,23 @@ export interface Pose {
 const REST: Pose = { lean: 0, crouch: 0, armL: 0.25, armR: -0.25, bob: 0, rate: 0.04 };
 
 /**
+ * Something in the hand, for the acts that plainly need one.
+ *
+ * Cheap, and it does a surprising amount: a figure with a haft reads as working
+ * from right across the map, where the same figure without one reads as
+ * gesturing. The colour is the material, not a category.
+ */
+const TOOLS: Partial<Record<ActivityId, string>> = {
+  chop: '#8a6a3a',
+  build: '#8a6a3a',
+  harvest: '#9a8a4a',
+  tend: '#7a7a4a',
+  sow: '#7a7a4a',
+  firewood: '#6b5636',
+  forage: '#6f7a56',
+};
+
+/**
  * How each activity moves. `phase` runs 0..1 through the cycle, so anything that
  * wants to swing simply reads it.
  */
@@ -118,6 +135,16 @@ export function drawFigure(
   const base = poseFor(agent.activity, 0);
   const phase = ((tick * base.rate) % 1 + 1) % 1;
   const pose = poseFor(agent.activity, phase);
+  /**
+   * The walk cycle runs on ground covered, not on the clock.
+   *
+   * Driving it from the tick meant every Vesk paced at the same rate whatever
+   * they were doing, and a figure moving slowly under a load appeared to skate.
+   * One stride is about two thirds of a tile, which at this scale looks like a
+   * step.
+   */
+  const gait = ((agent.stride / 0.62) % 1 + 1) % 1;
+  const swingL = Math.sin(gait * Math.PI * 2);
 
   const h = s * 0.62; // full body height
   const lw = Math.max(1, s * 0.075);
@@ -145,25 +172,29 @@ export function drawFigure(
     return;
   }
 
-  const drop = h * (pose.crouch * 0.5 - pose.bob);
+  // Weight shifts onto the leading foot, so the body rises and falls as it walks.
+  const bounce = walking ? Math.abs(Math.cos(gait * Math.PI * 2)) * h * 0.035 : 0;
+  const drop = h * (pose.crouch * 0.5 - pose.bob) - bounce;
   ctx.translate(0, drop);
-  ctx.rotate(pose.lean * 0.5);
+  // Leaning into the walk. Carrying leans you further forward.
+  ctx.rotate(pose.lean * 0.5 + (walking ? 0.1 + Math.min(0.25, agent.wood * 0.06) : 0));
 
   const hip = 0;
   const shoulder = -h * (0.42 - pose.crouch * 0.2);
   const headY = shoulder - h * 0.16;
-  const legSpread = walking ? Math.sin(tick * 0.22) * h * 0.16 : h * 0.07;
+  const legSpread = walking ? swingL * h * 0.2 : h * 0.07;
 
   ctx.strokeStyle = skin;
   ctx.lineWidth = lw;
   ctx.lineCap = 'round';
 
-  // legs
+  // legs, with a knee bend on the trailing one so the stride reads as a stride
+  const lift = walking ? Math.max(0, -swingL) * h * 0.1 : 0;
   ctx.beginPath();
   ctx.moveTo(0, hip);
-  ctx.lineTo(-legSpread, h * 0.35);
+  ctx.lineTo(-legSpread, h * 0.35 - lift);
   ctx.moveTo(0, hip);
-  ctx.lineTo(legSpread, h * 0.35);
+  ctx.lineTo(legSpread, h * 0.35 - (walking ? Math.max(0, swingL) * h * 0.1 : 0));
   ctx.stroke();
 
   // spine
@@ -172,13 +203,17 @@ export function drawFigure(
   ctx.lineTo(0, shoulder);
   ctx.stroke();
 
-  // arms, hanging from the shoulder at their pose angles
+  // arms, hanging from the shoulder at their pose angles, counter-swinging to
+  // the legs while walking
   const arm = h * 0.34;
+  const swing = walking ? swingL * 0.45 : 0;
+  const aL = pose.armL - swing;
+  const aR = pose.armR + swing;
   ctx.beginPath();
   ctx.moveTo(0, shoulder);
-  ctx.lineTo(Math.sin(pose.armL) * arm, shoulder + Math.cos(pose.armL) * arm);
+  ctx.lineTo(Math.sin(aL) * arm, shoulder + Math.cos(aL) * arm);
   ctx.moveTo(0, shoulder);
-  ctx.lineTo(Math.sin(pose.armR) * arm, shoulder + Math.cos(pose.armR) * arm);
+  ctx.lineTo(Math.sin(aR) * arm, shoulder + Math.cos(aR) * arm);
   ctx.stroke();
 
   // head
@@ -187,7 +222,17 @@ export function drawFigure(
   ctx.arc(0, headY, h * 0.15, 0, Math.PI * 2);
   ctx.fill();
 
-  // what they are carrying
+  // what they are carrying, and what they are carrying it with
+  if (TOOLS[agent.activity]) {
+    ctx.strokeStyle = TOOLS[agent.activity]!;
+    ctx.lineWidth = lw * 1.1;
+    const hand = { x: Math.sin(aL) * arm, y: shoulder + Math.cos(aL) * arm };
+    ctx.beginPath();
+    ctx.moveTo(hand.x - Math.sin(aL) * h * 0.12, hand.y - Math.cos(aL) * h * 0.12);
+    ctx.lineTo(hand.x + Math.sin(aL) * h * 0.22, hand.y + Math.cos(aL) * h * 0.22);
+    ctx.stroke();
+  }
+
   if (agent.wood > 0.5) {
     ctx.strokeStyle = '#6b5636';
     ctx.lineWidth = lw * 1.4;

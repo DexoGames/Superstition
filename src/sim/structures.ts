@@ -1,4 +1,5 @@
 import { clamp01, dist, nextId } from './rng';
+import { days, perDay } from './time';
 
 import { EVENTS, type Agent, type EventKind, type Structure, type Vec } from './types';
 import type { Simulation } from './sim';
@@ -18,7 +19,10 @@ const SCARRING: EventKind[] = ['death', 'lightning', 'quake', 'illness', 'fire']
 const MAX_STRUCTURES = 14;
 /** Closed ground is powerful and permanent, so there must not be much of it. */
 const MAX_FORBIDDEN = 3;
-const DECAY = 0.0009;
+/** Size lost per day by a place nobody has tended. */
+const DECAY_PER_DAY = 0.18;
+/** How often updateStructures runs, in days. Decay is charged per call. */
+const UPKEEP_DAYS = 0.6;
 
 /** The places belief builds, as opposed to the ones the village builds. */
 const TENDABLE: Structure['kind'][] = ['cairn', 'ward', 'decoy'];
@@ -32,7 +36,7 @@ const belongsToBelief = (s: Structure) =>
  */
 function canCloseGround(sim: Simulation, where: Vec): boolean {
   if (sim.structures.filter((s) => s.kind === 'forbidden').length >= MAX_FORBIDDEN) return false;
-  if (sim.structures.some((s) => s.kind === 'forbidden' && dist(s.pos, where) < 9)) return false;
+  if (sim.structures.some((s) => s.kind === 'forbidden' && dist(s.pos, where) < 14)) return false;
 
   // The test that matters is not "is this near water" but "would enough water
   // still be reachable afterwards". A prohibition that seals off the shoreline
@@ -209,7 +213,7 @@ function decay(sim: Simulation): void {
   for (const structure of sim.structures) {
     if (!structure.lineage && structure.kind !== 'cairn') continue;
     const stale = sim.tick - structure.lastTended;
-    if (stale > 900) structure.size -= DECAY * 120;
+    if (stale > days(4.5)) structure.size -= DECAY_PER_DAY * UPKEEP_DAYS;
     // Forbidden ground does not need anyone to maintain it. Nobody goes there;
     // that is the whole point, and it is exactly why it never wears away.
     if (structure.kind === 'forbidden') structure.size = Math.max(structure.size, 1.2);
@@ -232,8 +236,8 @@ export function structureEffects(sim: Simulation, agent: Agent): void {
     if (structure.kind === 'forbidden') {
       if (d < siteRadius(structure)) {
         // They are somewhere they believe they should not be.
-        agent.needs.safety = clamp01(agent.needs.safety - 0.02);
-        agent.mood = Math.max(-1, agent.mood - 0.004);
+        agent.needs.safety = clamp01(agent.needs.safety - perDay(4));
+        agent.mood = Math.max(-1, agent.mood - perDay(0.8));
       }
       continue;
     }
@@ -245,7 +249,7 @@ export function structureEffects(sim: Simulation, agent: Agent): void {
     if (!holds) continue;
     // A ward or a decoy does nothing to the weather. It does a great deal to
     // the people standing next to it.
-    agent.needs.safety = clamp01(agent.needs.safety + 0.004 * structure.size);
+    agent.needs.safety = clamp01(agent.needs.safety + perDay(0.8) * structure.size);
   }
 }
 
@@ -364,7 +368,7 @@ function centreOfPopulation(sim: Simulation): Vec {
 function farFrom(sim: Simulation, home: Vec): Vec | null {
   for (let attempt = 0; attempt < 60; attempt++) {
     const angle = sim.rng.next() * Math.PI * 2;
-    const r = sim.rng.range(10, 17);
+    const r = sim.rng.range(18, 30);
     const p = { x: home.x + Math.cos(angle) * r, y: home.y + Math.sin(angle) * r };
     if (!sim.world.inBounds(p) || sim.world.isWater(p)) continue;
     if (sim.structures.some((s) => dist(s.pos, p) < 5)) continue;

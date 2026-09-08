@@ -3,7 +3,7 @@ type: object
 cluster: religion
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/sigil.ts
 ---
 

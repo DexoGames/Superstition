@@ -1,9 +1,10 @@
 import { clamp, clamp01, dist, lerp, nextId, type Rng } from './rng';
+import { TICKS_PER_YEAR, days, perDay } from './time';
 import type { EventKind, Vec, WeatherCell, WeatherState } from './types';
 import type { World } from './world';
 
 /** Ticks in a full year. Seasons drive the baseline the weather wanders around. */
-export const YEAR = 2400;
+export const YEAR = TICKS_PER_YEAR;
 
 export function initialWeather(): WeatherState {
   return {
@@ -44,18 +45,18 @@ export function stepWeather(w: WeatherState, world: World, rng: Rng): void {
   const seasonalWet = 0.32 + Math.sin(w.season * Math.PI * 2 + 0.8) * 0.18;
 
   const targetTemp = clamp(seasonalTemp + w.forced.temp * 0.55, -1, 1);
-  w.temp = clamp(lerp(w.temp, targetTemp, 0.005) + rng.gauss() * 0.005, -1, 1);
+  w.temp = clamp(lerp(w.temp, targetTemp, perDay(1)) + rng.gauss() * perDay(1), -1, 1);
 
   // The prevailing wind turns slowly, and everything in the sky follows it.
-  w.windDir += rng.gauss() * 0.02;
-  w.wind = clamp01(lerp(w.wind, 0.25 + Math.abs(rng.gauss()) * 0.5, 0.006));
+  w.windDir += rng.gauss() * perDay(4);
+  w.wind = clamp01(lerp(w.wind, 0.25 + Math.abs(rng.gauss()) * 0.5, perDay(1.2)));
 
   const wetness = clamp01(seasonalWet + w.forced.moisture * 0.4);
-  if (rng.chance(0.014 + wetness * 0.026) && w.cells.length < 7) {
+  if (rng.chance(perDay(2.8 + wetness * 5.2)) && w.cells.length < 7) {
     w.cells.push(spawnCell(w, world, rng, wetness));
   }
 
-  const speed = 0.012 + w.wind * 0.045;
+  const speed = perDay(2.4 + w.wind * 9);
   for (const cell of w.cells) {
     cell.age += 1;
     cell.pos.x += Math.cos(w.windDir) * speed * cell.drift;
@@ -101,7 +102,7 @@ function spawnCell(w: WeatherState, world: World, rng: Rng, wetness: number): We
     wet: heavy ? rng.range(0.55, 1) : rng.range(0.05, 0.4),
     drift: rng.range(0.7, 1.4),
     age: 0,
-    life: rng.range(900, 2600),
+    life: rng.range(days(4.5), days(13)),
   };
 }
 

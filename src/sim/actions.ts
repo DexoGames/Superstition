@@ -15,6 +15,7 @@ import {
 } from './economy';
 import { buildSite, forbiddenEscape } from './structures';
 import { SPENT } from './species';
+import { days, perDay } from './time';
 import type { Effect } from './effects';
 import type { ActionKind, ActivityId, Agent, Religion, Structure, Vec } from './types';
 import type { Simulation } from './sim';
@@ -61,6 +62,8 @@ export interface Situation {
   tendSite: Structure | null;
   /** Somewhere to step to, if they are standing on ground they will not stand on. */
   escape: Vec | null;
+  /** The beat of whatever they are currently doing. */
+  beat: number;
 }
 
 export interface ActionDef<K extends ActionKind = ActionKind> {
@@ -73,6 +76,15 @@ export interface ActionDef<K extends ActionKind = ActionKind> {
   haste: number;
   /** How long they stick with it once chosen, before reconsidering. */
   commit: number;
+  /**
+   * Ticks between visible repetitions of the characteristic act.
+   *
+   * This used to be `rng.chance(0.05)` per tick, which produced the right
+   * *average* and a completely illegible *rhythm*: glyphs flickered over heads
+   * at random and you could not tell an axe stroke from a twitch. A beat is a
+   * definite interval, so work has a cadence you can watch and count.
+   */
+  beat: number;
   /**
    * How much they want it, right now. Zero means not eligible at all.
    *
@@ -90,6 +102,19 @@ export interface ActionDef<K extends ActionKind = ActionKind> {
 
 /** Above this, a pull is strong enough to break an existing commitment. */
 export const PREEMPT = 8;
+
+/**
+ * How much better something else has to be before it is worth abandoning what
+ * you were in the middle of.
+ *
+ * Without this a Vesk with nothing left in the tank oscillates: food and water
+ * both at zero score within a point of each other, whichever is fractionally
+ * worse wins, walking toward it eases it slightly, the other becomes fractionally
+ * worse, and they turn round. They spend their last day pacing between the
+ * granary and the river and die of both, touching neither. Switching has to cost
+ * something, because in the world it does - it costs the walk.
+ */
+export const SWITCH_MARGIN = 1.35;
 
 /** Urgency of a need against the threshold at which it starts to kill them. */
 const urgency = (value: number, threshold: number) => Math.max(0, (threshold - value) / threshold);
@@ -178,9 +203,15 @@ const home = (s: Situation): Structure | null =>
 const sated = (agent: Agent, need: 'food' | 'water' | 'brack', at = 0.97): Effect[] =>
   agent.needs[need] > at ? [{ t: 'stop', who: agent.id }] : NO_EFFECT;
 
-/** A gesture, at the given chance, done in whatever circumstances now obtain. */
-function maybe(s: Situation, chance: number, activity: ActivityId): Effect[] {
-  return s.sim.rng.chance(chance)
+/**
+ * The characteristic act of this action, on its beat.
+ *
+ * Deterministic, and measured from when they started, so a Vesk who has been
+ * chopping for a while is visibly mid-rhythm rather than randomly twitching.
+ */
+function onBeat(s: Situation, activity: ActivityId, every = s.beat): Effect[] {
+  const since = s.tick - s.agent.actionSince;
+  return since > 0 && since % Math.max(1, every) === 0
     ? [{ t: 'do', who: s.agent.id, activity, deliberate: true }]
     : NO_EFFECT;
 }
@@ -198,7 +229,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'wandering off',
     vigour: 0,
     haste: 1,
-    commit: 400,
+    commit: days(2),
+    beat: days(0.25),
     score: (s) => (s.agent.strayingSince ? 1000 : 0),
     target: (s) => s.sim.world.randomLand(s.sim.rng),
     effect: (s, arrived) =>
@@ -210,7 +242,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'at the water',
     vigour: 0,
     haste: 1,
-    commit: 500,
+    commit: days(2.5),
+    beat: days(0.1),
     score: (s) => urgency(s.agent.needs.water, 0.26) * 40 + (1 - s.agent.needs.water) ** 3 * 2.4,
     target: (s) =>
       goodTarget(
@@ -223,10 +256,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       const shore = s.sim.world.nearestShore(s.agent.pos);
       if (shore && dist(shore, s.agent.pos) > 1.6) return [{ t: 'go', who: s.agent.id, to: shore }];
       return [
-        { t: 'need', who: s.agent.id, need: 'water', d: 0.05 },
+        { t: 'need', who: s.agent.id, need: 'water', d: perDay(10) },
         // Some of what happens at the water is drinking and some is washing, and
         // the difference matters only because a belief might attach to one.
-        ...maybe(s, 0.06, s.sim.rng.chance(0.3) ? 'wash' : 'drink'),
+        ...onBeat(s, s.sim.rng.chance(0.3) ? 'wash' : 'drink'),
         ...sated(s.agent, 'water'),
       ];
     },
@@ -237,34 +270,48 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'looking for food',
     vigour: 0,
     haste: 1,
-    commit: 500,
+    commit: days(2.5),
+    beat: days(0.1),
     score: (s) =>
       urgency(s.agent.needs.food, 0.26) * 40 +
       (1 - s.agent.needs.food) ** 2 * (s.sim.store.grain > 0.5 ? 3.4 : 2.2),
-    target: (s) =>
-      s.sim.store.grain > 0.5
+    target: (s) => {
+      /**
+       * The granary is worth walking to - unless walking to it means walking
+       * into ground they have decided nobody should walk on. Then they go and
+       * find their own food, which is worse, and slower, and exactly what
+       * somebody who believed that would do.
+       *
+       * This is the seam through which a village leaves a place. Nothing here
+       * knows about leaving; it only knows that this Vesk will not go there.
+       */
+      const wild = () =>
+        goodTarget(
+          s,
+          [s.sim.world.findFood(s.agent.pos, 18), s.sim.world.findFood(s.agent.pos, 34)],
+          1 - s.agent.needs.food,
+        );
+      if (s.sim.store.grain <= 0.5) return wild();
+      return acceptable(s, s.sim.village, 1 - s.agent.needs.food)
         ? { ...s.sim.village }
-        : goodTarget(
-            s,
-            [s.sim.world.findFood(s.agent.pos, 14), s.sim.world.findFood(s.agent.pos, 26)],
-            1 - s.agent.needs.food,
-          ),
+        : wild() ?? { ...s.sim.village };
+    },
     effect: (s, arrived) => {
       if (!arrived) return NO_EFFECT;
       // Eat from the village store first - that is what the fields are for. Wild
       // food is the fallback, and a sign the farming has failed.
       if (s.sim.store.grain > 0.05) {
         return [
-          { t: 'store', what: 'grain', d: -0.03 },
-          { t: 'need', who: s.agent.id, need: 'food', d: 0.09 },
-          ...maybe(s, 0.06, 'eat'),
+          { t: 'store', what: 'grain', d: perDay(-6) },
+          { t: 'need', who: s.agent.id, need: 'food', d: perDay(18) },
+          ...onBeat(s, 'eat'),
           ...sated(s.agent, 'food'),
         ];
       }
       const here = s.sim.world.atPos(s.agent.pos);
-      const taken = here ? Math.min(here.food, 0.03) : 0;
+      const taken = here ? Math.min(here.food, perDay(6)) : 0;
       if (taken <= 0.001) {
-        const next = s.sim.world.findFood(s.agent.pos, 16);
+        const next = s.sim.world.findFood(s.agent.pos, 20);
         return next && dist(next, s.agent.pos) > 0.5
           ? [{ t: 'go', who: s.agent.id, to: next }]
           : [{ t: 'stop', who: s.agent.id }];
@@ -272,7 +319,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       return [
         { t: 'tile', pos: { ...s.agent.pos }, field: 'food', d: -taken },
         { t: 'need', who: s.agent.id, need: 'food', d: taken * 3.2 },
-        ...maybe(s, 0.05, 'forage'),
+        ...onBeat(s, 'forage'),
         ...sated(s.agent, 'food'),
       ];
     },
@@ -283,7 +330,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'resting',
     vigour: 0,
     haste: 1,
-    commit: 500,
+    commit: days(2.5),
+    beat: days(0.2),
     score: (s) => {
       const n = s.agent.needs;
       // A taboo about the night empties the village after dark all by itself.
@@ -299,18 +347,23 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       );
     },
     target: (s) => {
-      // Their own roof if it is still standing, otherwise whatever is warm.
+      // Their own roof if it is still standing and they will still go near it.
       const own = home(s);
-      if (own && own.stock > HOUSE_WOOD * 0.4) return { ...own.pos };
-      return shelterFor(s.sim, s.agent) ?? shelterNear(s, s.agent.pos);
+      const need = 1 - s.agent.needs.warmth;
+      if (own && own.stock > HOUSE_WOOD * 0.4 && acceptable(s, own.pos, need)) {
+        return { ...own.pos };
+      }
+      const warm = shelterFor(s.sim, s.agent);
+      if (warm && acceptable(s, warm, need)) return warm;
+      return shelterNear(s, s.agent.pos);
     },
     effect: (s, arrived) => {
       if (!arrived) return NO_EFFECT;
       const done = s.agent.needs.warmth > 0.95 && s.agent.health > 0.9 && !s.night;
       return [
-        { t: 'need', who: s.agent.id, need: 'warmth', d: 0.012 + warmthAt(s.sim, s.agent) * 0.01 },
-        { t: 'stat', who: s.agent.id, stat: 'health', d: 0.0015 },
-        ...maybe(s, 0.03, 'rest'),
+        { t: 'need', who: s.agent.id, need: 'warmth', d: perDay(2.4 + warmthAt(s.sim, s.agent) * 2) },
+        { t: 'stat', who: s.agent.id, stat: 'health', d: perDay(0.3) },
+        ...onBeat(s, 'rest'),
         ...(done ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
       ];
     },
@@ -321,7 +374,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'going to the seep',
     vigour: 0,
     haste: 1,
-    commit: 500,
+    commit: days(2.5),
+    beat: days(0.1),
     score: (s) => urgency(s.agent.needs.brack, 0.34) * 40 + (1 - s.agent.needs.brack) ** 2 * 1.9,
     target: (s) => goodTarget(s, seeps(s), 1 - s.agent.needs.brack),
     effect: (s, arrived) => {
@@ -330,8 +384,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       if (!seep) return [{ t: 'stop', who: s.agent.id }];
       if (dist(seep, s.agent.pos) > 1.6) return [{ t: 'go', who: s.agent.id, to: seep }];
       return [
-        { t: 'need', who: s.agent.id, need: 'brack', d: 0.05 },
-        ...maybe(s, 0.05, 'lick'),
+        { t: 'need', who: s.agent.id, need: 'brack', d: perDay(10) },
+        ...onBeat(s, 'lick'),
         ...sated(s.agent, 'brack', 0.95),
       ];
     },
@@ -346,7 +400,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'getting away from something',
     vigour: 0,
     haste: 1.5,
-    commit: 150,
+    commit: days(0.75),
+    beat: days(0.25),
     score: (s) => (s.escape ? 30 : 0) + (1 - s.agent.needs.safety) ** 3 * 1.2,
     target: (s) => s.escape ?? shelterNear(s, s.agent.pos),
     effect: () => NO_EFFECT,
@@ -363,7 +418,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'looking for someone to tell',
     vigour: 0,
     haste: 1.4,
-    commit: 400,
+    commit: days(2),
+    beat: days(0.1),
     score: (s) => (s.agent.news ? 20 : 0),
     target: (s) => {
       const listener = nextListener(s.sim, s.agent);
@@ -395,7 +451,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'walking to the high place',
     vigour: 0,
     haste: 1.2,
-    commit: 400,
+    commit: days(2),
+    beat: days(0.15),
     score: (s) => {
       // Being called to the high place pulls hard enough to drop what you were
       // doing - but it is scaled by whether there is anything left over after
@@ -418,8 +475,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       const site = s.tendSite;
       if (!site || dist(site.pos, s.agent.pos) >= 3) return NO_EFFECT;
       return [
-        { t: 'site', id: site.id, sizeTo: Math.min(4, site.size + 0.05), tended: true },
-        ...maybe(s, 0.04, 'kneel'),
+        { t: 'site', id: site.id, sizeTo: Math.min(4, site.size + perDay(10)), tended: true },
+        ...onBeat(s, 'kneel'),
       ];
     },
   },
@@ -429,7 +486,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'looking for company',
     vigour: 0,
     haste: 1,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.12),
     score: (s) => (1 - s.agent.needs.social) * 0.7 + during(s.hour, 0.68, 0.85, 0.4) * 0.5,
     target: (s) => {
       const others = s.sim.agents.filter((a) => a.alive && a.id !== s.agent.id);
@@ -438,7 +496,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     },
     effect: (s, arrived) =>
       arrived
-        ? [...maybe(s, 0.06, 'talk'), { t: 'go', who: s.agent.id, to: ACTIONS.socialise.target(s) }]
+        ? [...onBeat(s, 'talk'), { t: 'go', who: s.agent.id, to: ACTIONS.socialise.target(s) }]
         : NO_EFFECT,
   },
 
@@ -447,7 +505,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'at a loose end',
     vigour: 0,
     haste: 1,
-    commit: 60,
+    commit: days(0.3),
+    beat: days(0.15),
     score: (s) => 0.18 + during(s.hour, 0.68, 0.85, 0.4) * 0.3,
     target: (s) => wanderTarget(s),
     effect: (s, arrived) => (arrived ? [{ t: 'go', who: s.agent.id, to: wanderTarget(s) }] : NO_EFFECT),
@@ -458,15 +517,21 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   chop: {
     kind: 'chop',
     label: 'cutting wood',
-    vigour: 0.0011,
+    vigour: perDay(0.22),
     haste: 1,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.08),
     score: (s) => {
       if (s.night || s.agent.wood >= CARRY_MAX || s.dread.activities.has('chop')) return 0;
       // Wood is what keeps the fires in and the houses going up, so scarcity of
       // it has to actually pull people into the woods.
+      //
+      // And it keeps a floor below `spare` for the same reason harvesting does:
+      // a village with no wood is a village that cannot get warm, everyone's
+      // warmth falls under the threshold, `spare` goes to zero, and nobody can
+      // ever cut wood again. Cold is not a reason to stop gathering firewood.
       const want = s.sim.store.wood < 6 ? 1 : s.sim.store.wood < 22 ? 0.7 : 0;
-      return s.spare * (during(s.hour, 0.24, 0.45, 0.35) > 0 ? 1.25 : 1) * want;
+      return (0.3 + s.spare * 0.7) * (during(s.hour, 0.24, 0.45, 0.35) > 0 ? 1.25 : 1) * want;
     },
     target: (s) =>
       goodTarget(s, [findTimber(s.sim, s.agent.pos)], 0.5) ?? s.sim.world.randomLand(s.sim.rng),
@@ -480,10 +545,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
           : [{ t: 'stop', who: s.agent.id }];
       }
       return [
-        { t: 'tile', pos: { ...s.agent.pos }, field: 'timber', d: -0.02 },
-        { t: 'stat', who: s.agent.id, stat: 'wood', d: 0.05 },
-        ...maybe(s, 0.05, 'chop'),
-        ...(s.agent.wood + 0.05 >= CARRY_MAX ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
+        { t: 'tile', pos: { ...s.agent.pos }, field: 'timber', d: perDay(-4) },
+        { t: 'stat', who: s.agent.id, stat: 'wood', d: perDay(10) },
+        ...onBeat(s, 'chop'),
+        ...(s.agent.wood + perDay(10) >= CARRY_MAX ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
       ];
     },
   },
@@ -491,9 +556,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   haul: {
     kind: 'haul',
     label: 'carrying timber',
-    vigour: 0.0009,
+    vigour: perDay(0.18),
     haste: 0.85,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.2),
     score: (s) => s.spare * (s.agent.wood >= CARRY_MAX ? 1 : 0),
     target: (s) => ({ ...s.sim.village }),
     effect: (s, arrived) =>
@@ -510,9 +576,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   build: {
     kind: 'build',
     label: 'working on a house',
-    vigour: 0.001,
+    vigour: perDay(0.2),
     haste: 1,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.09),
     score: (s) => {
       if (s.night || !s.unfinished.length || s.dread.activities.has('build')) return 0;
       // Raising a roof matters more when people are sleeping without one.
@@ -525,12 +592,12 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       if (!site) return [{ t: 'stop', who: s.agent.id }];
       if (dist(site.pos, s.agent.pos) > 2) return [{ t: 'go', who: s.agent.id, to: { ...site.pos } }];
 
-      const spend = Math.min(0.13, s.sim.store.wood);
+      const spend = Math.min(perDay(26), s.sim.store.wood);
       const stock = site.stock + spend;
       const out: Effect[] = [
         { t: 'store', what: 'wood', d: -spend },
         { t: 'site', id: site.id, stock: spend, sizeTo: Math.min(1, stock / HOUSE_WOOD) },
-        ...maybe(s, 0.04, 'build'),
+        ...onBeat(s, 'build'),
       ];
       if (stock >= HOUSE_WOOD) {
         out.push({ t: 'note', kind: 'life', text: `The house at ${s.sim.placeName(site.pos)} is finished.` });
@@ -543,9 +610,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   tend: {
     kind: 'tend',
     label: 'in the fields',
-    vigour: 0.0005,
+    vigour: perDay(0.1),
     haste: 1,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.1),
     score: (s) => {
       if (s.night || !s.hasFields || s.dread.activities.has('tend')) return 0;
       return s.spare * (1 + during(s.hour, 0.45, 0.68, 0.3)) * 0.45;
@@ -560,8 +628,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       // crop, and the village remembers them differently.
       const bare = field.stock < 0.06;
       return [
-        { t: 'site', id: field.id, stockTo: Math.min(1, field.stock + 0.004), tended: true },
-        ...maybe(s, 0.04, bare ? 'sow' : 'tend'),
+        { t: 'site', id: field.id, stockTo: Math.min(1, field.stock + perDay(0.8)), tended: true },
+        ...onBeat(s, bare ? 'sow' : 'tend'),
       ];
     },
   },
@@ -569,11 +637,37 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   harvest: {
     kind: 'harvest',
     label: 'bringing the crop in',
-    vigour: 0.0008,
+    vigour: perDay(0.16),
     haste: 1,
-    commit: 300,
-    score: (s) =>
-      s.night || !s.ripe.length || s.dread.activities.has('harvest') ? 0 : s.spare * 1.1,
+    commit: days(1.5),
+    beat: days(0.12),
+    score: (s) => {
+      if (s.night || !s.ripe.length || s.dread.activities.has('harvest')) return 0;
+      /**
+       * Bringing the crop in is *not* discretionary work, and treating it as
+       * such was a deadlock: `spare` collapses to zero the moment anybody is
+       * hungry, so a hungry village could not harvest the food that would feed
+       * it. Ten fields would stand ripe at full while the population starved to
+       * nothing beside them. Only the small map had been hiding it - wild
+       * forage was close enough to climb back out on.
+       *
+       * So it keeps a floor that hunger cannot take away, and gains urgency as
+       * the granary empties.
+       */
+      /**
+       * When the granary is empty and the fields are ripe, harvesting *is*
+       * foraging - it is the fastest food on the island and it feeds everybody
+       * rather than one mouth. Without this term the individually sensible
+       * choice was collectively fatal: a hungry village went grubbing for
+       * berries at 0.93 rather than bringing in a standing crop at 0.71,
+       * stripped the wild food within a day's walk, and starved beside eleven
+       * ripe fields. It is the clearest case in the simulation of a village
+       * needing a reason to do the thing that saves it.
+       */
+      const empty = clamp01(1 - s.sim.store.grain / 4);
+      const hungry = 1 - s.agent.needs.food;
+      return (0.35 + s.spare * 0.65) * 1.1 + empty * hungry * 2.5;
+    },
     target: (s) => nearest(s.ripe, s.agent.pos)?.pos ?? { ...s.sim.village },
     effect: (s, arrived) => {
       if (!arrived) return NO_EFFECT;
@@ -581,7 +675,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       if (!ripe) return [{ t: 'stop', who: s.agent.id }];
       if (dist(ripe.pos, s.agent.pos) > 2) return [{ t: 'go', who: s.agent.id, to: { ...ripe.pos } }];
       return [
-        { t: 'store', what: 'grain', d: 2.4 },
+        { t: 'store', what: 'grain', d: 4 },
         { t: 'tally', what: 'harvests', d: 1 },
         { t: 'site', id: ripe.id, stockTo: 0 },
         { t: 'do', who: s.agent.id, activity: 'harvest', deliberate: true },
@@ -594,9 +688,10 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
   firewood: {
     kind: 'firewood',
     label: 'feeding the fire',
-    vigour: 0.0006,
+    vigour: perDay(0.12),
     haste: 1,
-    commit: 300,
+    commit: days(1.5),
+    beat: days(0.1),
     score: (s) => {
       if (!s.coldFire || s.sim.store.wood <= 0.2 || s.dread.activities.has('firewood')) return 0;
       // Keeping the fire in survives a bit of hunger: a village without a fire in
@@ -610,11 +705,11 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       const fire = fires(s.sim).find((f) => f.stock < FIRE_WOOD);
       if (!fire || s.sim.store.wood <= 0) return [{ t: 'stop', who: s.agent.id }];
       if (dist(fire.pos, s.agent.pos) > 2) return [{ t: 'go', who: s.agent.id, to: { ...fire.pos } }];
-      const spend = Math.min(0.05, s.sim.store.wood);
+      const spend = Math.min(perDay(10), s.sim.store.wood);
       return [
         { t: 'store', what: 'wood', d: -spend },
         { t: 'site', id: fire.id, stock: spend },
-        ...maybe(s, 0.05, 'firewood'),
+        ...onBeat(s, 'firewood'),
         ...(fire.stock + spend >= FIRE_WOOD ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
       ];
     },
@@ -628,7 +723,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'keeping the rite',
     vigour: 0,
     haste: 1,
-    commit: 200,
+    commit: days(1),
+    beat: days(0.15),
     score: () => 0,
     target: (s) => (s.religion ? { ...s.religion.holySite } : null),
     effect: () => NO_EFFECT,
@@ -640,7 +736,8 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     label: 'wandering',
     vigour: 0,
     haste: 1,
-    commit: 120,
+    commit: days(0.6),
+    beat: days(0.2),
     score: () => 0,
     target: (s) => wanderTarget(s),
     effect: (s, arrived) => (arrived ? [{ t: 'go', who: s.agent.id, to: wanderTarget(s) }] : NO_EFFECT),
@@ -699,6 +796,7 @@ export function situationOf(sim: Simulation, agent: Agent): Situation {
     hasFields,
     tendSite: buildSite(sim, agent),
     escape: forbiddenEscape(sim, agent),
+    beat: ACTIONS[agent.action].beat,
   };
 }
 

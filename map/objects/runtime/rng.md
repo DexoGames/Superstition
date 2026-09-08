@@ -3,7 +3,7 @@ type: object
 cluster: runtime
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/rng.ts
 ---
 
@@ -15,7 +15,7 @@ One seeded mulberry32 generator per `Simulation`. Everything stochastic goes thr
 
 **One instance, not several.** Determinism is a property of the whole call sequence, not of the generator, so a second `Rng` anywhere — or a call to `Math.random()` — breaks replay silently and only under some seeds.
 
-**`nextId` / `resetIds` (`rng.ts:92`, `:98`) are part of the same contract.** Ids are a monotonic counter rendered in base 36, not random, and `resetIds()` runs per `Simulation` so a replayed seed produces identical *id strings* as well as identical numbers. Tests compare ids; without the reset they would pass alone and fail in a suite.
+**`nextId` / `resetIds` (`rng.ts:98`, `:98`) are part of the same contract.** Ids are a monotonic counter rendered in base 36, not random, and `resetIds()` runs per `Simulation` so a replayed seed produces identical *id strings* as well as identical numbers. Tests compare ids; without the reset they would pass alone and fail in a suite.
 
 **This is the single most important thing to understand before tuning anything.** Any change that consumes a different number of draws — an extra `rng.chance()`, a reordered loop, a new constant that alters how often a branch is taken — shifts the entire downstream sequence. Every seed then produces a different world. A village that was thriving now dies, and it looks like a regression in whatever you just touched. It usually is not. **Judge changes on 8–16 seeds in aggregate, never on one.** This cost hours of misdiagnosis in this project and it is invisible from the code.
 

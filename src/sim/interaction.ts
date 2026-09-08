@@ -1,5 +1,6 @@
 import { clamp, clamp01, dist, type Rng } from './rng';
 import { activitiesIn } from './terms';
+import { days, perDay } from './time';
 import { contradicts } from './conflict';
 import { ACTIVITIES } from './activities';
 import type { Effect } from './effects';
@@ -70,10 +71,10 @@ export const WITNESS_REACH = 6;
  * evaluated as a proximity field every tick, so this - rather than a sampling
  * rate - is what sets how talkative the place is.
  */
-export const COOLDOWN = 10;
+export const COOLDOWN = days(0.05);
 
 /** A memory of blood, decaying. Replaces what used to be a flat cooldown. */
-const SATED_SPAN = 3400;
+const SATED_SPAN = days(17);
 
 // ----------------------------------------------------------------- the field
 
@@ -198,10 +199,20 @@ export function fieldOf(
         (self.news ? 0.3 : 0),
     ),
 
+    /**
+     * How ready the other one is to take on what they are told.
+     *
+     * Want counts here as much as temperament does. Somebody hungry, frightened
+     * and worn down does not weigh an argument the way they would after dinner,
+     * and a village in a bad season is a village that will agree to almost
+     * anything - which is how a doctrine gets fixed in the weeks when it is
+     * least deserved.
+     */
     yielding: clamp01(
-      other.traits.conformity * 0.55 +
-        (1 - other.traits.skepticism) * 0.35 +
-        (1 - other.needs.social) * 0.25,
+      other.traits.conformity * 0.5 +
+        (1 - other.traits.skepticism) * 0.3 +
+        (1 - other.needs.social) * 0.2 +
+        (1 - Math.min(other.needs.food, other.needs.safety)) * 0.35,
     ),
 
     closeness: clamp01(1 - apart / REACH),
@@ -223,7 +234,7 @@ export function fieldOf(
  * event that fires; it is a reading of the field, available to anybody standing
  * close enough, weighted by how sure they are of the rule.
  */
-const SEEN_RECENTLY = 40;
+const SEEN_RECENTLY = days(0.2);
 
 function witnessedViolation(ctx: EncounterCtx, self: Agent, other: Agent): Belief | null {
   // What they are doing now, and what they were seen doing lately. The window
@@ -381,7 +392,7 @@ export function exchangeEffects(
   if (x.enmity > 0.02) {
     out.push({ t: 'grudge', who: self.id, at: other.id, d: x.enmity * 0.5 });
     out.push({ t: 'stat', who: self.id, stat: 'mood', d: -x.enmity * 0.16 });
-    if (x.enmity > 0.25) out.push({ t: 'feel', who: self.id, kind: 'anger', ticks: 120 });
+    if (x.enmity > 0.25) out.push({ t: 'feel', who: self.id, kind: 'anger', ticks: days(0.6) });
   }
 
   if (x.affinity > 0.05) {
@@ -521,7 +532,7 @@ export function drawnIn(
  * frequency check in test/mechanisms.ts.
  */
 const LETHAL_STEEPNESS = 9;
-const LETHAL_SCALE = 1.25e-2;
+const LETHAL_SCALE = perDay(6);
 
 export function reckoning(
   ctx: EncounterCtx,

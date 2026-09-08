@@ -3,7 +3,7 @@ type: object
 cluster: story
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -38,7 +38,7 @@ Citations: `src/sim/types.ts:396`, `:402`; written at `src/sim/story.ts:26` and 
 
 ## If you change this
 
-- **Hits:** `record()` (`story.ts:26`) and `Simulation.recordStory` (`sim.ts:888`); the ten patterns in `PATTERNS` (`story.ts:41`) — a new `StoryKind` that no pattern matches is written and never told; `SagaPanel`. Adding a kind is cheap; **renaming one silently breaks** every pattern that names it, with no type error, because patterns match on the string.
+- **Hits:** `record()` (`story.ts:26`) and `Simulation.recordStory` (`sim.ts:1114`); the ten patterns in `PATTERNS` (`story.ts:50`) — a new `StoryKind` that no pattern matches is written and never told; `SagaPanel`. Adding a kind is cheap; **renaming one silently breaks** every pattern that names it, with no type error, because patterns match on the string.
 - **Does not hit:** the simulation. Nothing reads the story log back into behaviour — no Vesk remembers a `StoryRecord`. It is a pure output channel, so it can be changed freely without any risk of altering a run.
 
 ## Surfaces

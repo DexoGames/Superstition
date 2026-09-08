@@ -3,7 +3,7 @@ type: object
 cluster: runtime
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/powers.ts
 ---
 
@@ -15,7 +15,7 @@ The fourteen things a god can do, and the currency that limits them. The player'
 
 **`material: false` is the design statement.** Sunbeam and rainbow change nothing — no food, no moisture, no damage — and they are the two cheapest powers in the game (4 and 6 against lightning's 18). Meaning something turns out to be a lot less work than doing something, and a rainbow is described in its own hint as the strongest omen available. A player who learns this is playing the game the way it is meant to be played.
 
-**`FAVOUR_REGEN` is per tick, not per second** (`powers.ts:52`), so fast-forwarding does not hand out free miracles. At 0.05 against `MAX_FAVOUR = 100` that is roughly twenty seconds of world time for a rainbow and a minute or so for a bolt of lightning — slow enough that intervening is a decision.
+**`FAVOUR_REGEN` is per tick, not per second** (`powers.ts:53`), so fast-forwarding does not hand out free miracles. At 0.05 against `MAX_FAVOUR = 100` that is roughly twenty seconds of world time for a rainbow and a minute or so for a bolt of lightning — slow enough that intervening is a decision.
 
 **`cost` orders the table**, and the table is a flat array so the UI can render it in a meaningful order without sorting.
 
@@ -38,7 +38,7 @@ Citations: `src/sim/powers.ts:8`, `:25`, `:42`, `:46`, `:52`; spent at `src/sim/
 
 ## If you change this
 
-- **Hits:** `WeatherControls.tsx` (the palette), `WorldCanvas.tsx` (targeting and cost preview), `Simulation.invoke` (`sim.ts:605`) which checks favour and emits. A new power needs its `kind` to exist in `EVENTS` and to be handled by `applyPhysics` (`sim.ts:466`), or it will be believed in but do nothing.
+- **Hits:** `WeatherControls.tsx` (the palette), `WorldCanvas.tsx` (targeting and cost preview), `Simulation.invoke` (`sim.ts:664`) which checks favour and emits. A new power needs its `kind` to exist in `EVENTS` and to be handled by `applyPhysics` (`sim.ts:525`), or it will be believed in but do nothing.
 - **Does not hit:** attribution. `readings()` never sees a `PowerDef` — by the time a belief forms, a divine act is just a [WorldEvent](../world/world-event.md) like any other.
 
 ## Surfaces

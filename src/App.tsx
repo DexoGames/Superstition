@@ -14,8 +14,14 @@ import { NowPanel } from './ui/NowPanel';
 import { CovenantPanel } from './ui/CovenantPanel';
 import { progressOf } from './sim/game';
 
-const SPEEDS = [0, 3, 10, 30, 90];
-const SPEED_LABEL = ['❙❙', '½×', '1×', '3×', '9×'];
+/**
+ * Ticks per second at each speed. One times is forty seconds to a day, which is
+ * slow enough to watch one Vesk get through a morning; the two steps below it
+ * are for following somebody. The ladder is in ticks and the day is 480 of them,
+ * so these are the only numbers that decide how fast the world reads.
+ */
+const SPEEDS = [0, 3, 6, 12, 36, 120, 480];
+const SPEED_LABEL = ['❙❙', '¼×', '½×', '1×', '3×', '10×', '40×'];
 
 type Tab = 'now' | 'covenant' | 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
 
@@ -25,7 +31,7 @@ export default function App() {
   if (!llmRef.current) llmRef.current = sim.attachLlm();
 
   const version = useSyncExternalStore(sim.subscribe, sim.getVersion);
-  const [speed, setSpeed] = useState(2);
+  const [speed, setSpeed] = useState(3);
   const [power, setPower] = useState<PowerDef | null>(null);
   const [tab, setTab] = useState<Tab>('now');
   // A one-slot channel for "look at this", so pointing the camera somewhere from
@@ -52,7 +58,7 @@ export default function App() {
       carry += dt * rate;
       const ticks = Math.floor(carry);
       carry -= ticks;
-      if (ticks > 0) sim.advance(Math.min(ticks, 400));
+      if (ticks > 0) sim.advance(Math.min(ticks, 600));
     }, 50);
 
     return () => clearInterval(id);
@@ -62,7 +68,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Space') {
         e.preventDefault();
-        setSpeed((s) => (s === 0 ? 1 : 0));
+        setSpeed((s) => (s === 0 ? 3 : 0));
       }
     };
     window.addEventListener('keydown', onKey);

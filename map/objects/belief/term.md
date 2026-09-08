@@ -3,7 +3,7 @@ type: object
 cluster: belief
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -41,7 +41,7 @@ Citations: `src/sim/types.ts:119`, `src/sim/terms.ts:22`, `src/sim/terms.ts:57`,
 
 ## If you change this
 
-- **Hits:** `satisfiedBy` / `onOccasion` (`terms.ts:118`, `:130`) — every confirmation and disconfirmation runs through them; `phraseOf` (`terms.ts:161`) — every user-visible sentence; `termKey` (`terms.ts:57`) — belief identity, so a change to its output silently splits lineages that used to be one; `readings()` (`beliefs.ts:277`) which constructs terms; `compose` (`terms.ts:214`) and `maybeFuse` (`beliefs.ts:636`); `Covenant.subject` matching (`game.ts:93`).
+- **Hits:** `satisfiedBy` / `onOccasion` (`terms.ts:193`, `:130`) — every confirmation and disconfirmation runs through them; `phraseOf` (`terms.ts:236`) — every user-visible sentence; `termKey` (`terms.ts:116`) — belief identity, so a change to its output silently splits lineages that used to be one; `readings()` (`beliefs.ts:19`) which constructs terms; `compose` (`terms.ts:289`) and `maybeFuse` (`beliefs.ts:918`); `Covenant.subject` matching (`game.ts:65`).
 - **Does not hit:** [Deity](../religion/deity.md). A god is attached to a `Belief`, never to a `Term` — you can change the term algebra without touching the pantheon.
 
 ## Surfaces
@@ -59,4 +59,4 @@ Citations: `src/sim/types.ts:119`, `src/sim/terms.ts:22`, `src/sim/terms.ts:57`,
 
 ## Note
 
-`lastSatisfying` (`src/sim/terms.ts:151`) is exported here and called by nothing — not by `src/`, not by `test/`. Marked **ghost** in `../../CONTEXT.md`; do not implement against it.
+`lastSatisfying` (`src/sim/terms.ts:226`) is exported here and called by nothing — not by `src/`, not by `test/`. Marked **ghost** in `../../CONTEXT.md`; do not implement against it.

@@ -3,7 +3,7 @@ type: object
 cluster: world
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -32,13 +32,13 @@ Citations: `src/sim/types.ts:21`, `:40`, `:61`; emitted at `src/sim/sim.ts:422`;
 ## Connected to
 
 - **owns:** nothing.
-- **owned-by:** `Simulation.activeEvents` (an `ActiveEvent`, `sim.ts:76`, is a `WorldEvent` plus a fade clock).
-- **joins:** [Belief](../belief/belief.md) via `outcome: EventKind`; [Expectation](../belief/expectation.md) — a matching event resolves one early; [Deity](../religion/deity.md) via `domains`; [Structure](structure.md) — `decoyStruck` (`structures.ts:256`) cares which kind landed where.
+- **owned-by:** `Simulation.activeEvents` (an `ActiveEvent`, `sim.ts:99`, is a `WorldEvent` plus a fade clock).
+- **joins:** [Belief](../belief/belief.md) via `outcome: EventKind`; [Expectation](../belief/expectation.md) — a matching event resolves one early; [Deity](../religion/deity.md) via `domains`; [Structure](structure.md) — `decoyStruck` (`structures.ts:260`) cares which kind landed where.
 - **looks-like-but-is-not:** [StoryRecord](../story/story-record.md). A story record is written *about* things including events; it is not an event.
 
 ## If you change this
 
-- **Hits:** `Simulation.emit` (`sim.ts:422`) — the single entry point; `applyPhysics` (`sim.ts:466`) — what it does to the ground; `perceiveEvent` (`beliefs.ts:345`) — what it does to minds; `rollNaturalEvent` (`weather.ts:136`) — its weighted table needs a row for any new kind, or the kind can only ever be caused by the player; `EVENTS` (`types.ts:40`) — a missing entry is a runtime lookup failure in the panels, not a type error, because the record is keyed by the union.
+- **Hits:** `Simulation.emit` (`sim.ts:481`) — the single entry point; `applyPhysics` (`sim.ts:525`) — what it does to the ground; `perceiveEvent` (`beliefs.ts:370`) — what it does to minds; `rollNaturalEvent` (`weather.ts:137`) — its weighted table needs a row for any new kind, or the kind can only ever be caused by the player; `EVENTS` (`types.ts:40`) — a missing entry is a runtime lookup failure in the panels, not a type error, because the record is keyed by the union.
 - **Does not hit:** [Needs](../agent/needs-and-traits.md) directly. Events change the *world* (`applyPhysics`), and the changed world changes needs — there is no path from an event to a need that skips the ground.
 
 ## Surfaces

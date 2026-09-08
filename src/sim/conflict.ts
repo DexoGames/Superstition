@@ -1,4 +1,5 @@
 import { sameTerm } from './terms';
+import { perDay } from './time';
 import type { Agent, Belief } from './types';
 
 /**
@@ -40,7 +41,7 @@ export function quarrels(a: Agent, b: Agent): [Belief, Belief][] {
 /** Grudges fade if nothing feeds them. Slowly. */
 export function coolOff(agent: Agent): void {
   for (const id of Object.keys(agent.grudges)) {
-    const next = agent.grudges[id] - 0.00008;
+    const next = agent.grudges[id] - perDay(0.016);
     if (next <= 0) delete agent.grudges[id];
     else agent.grudges[id] = next;
   }

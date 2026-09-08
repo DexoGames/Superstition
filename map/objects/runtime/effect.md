@@ -19,8 +19,8 @@ The vocabulary is deliberately small and **generic**. There is no effect named a
 
 Two variants fan out rather than writing a field, and they are the ones to know about:
 
-- `do` → `perform` (`agent.ts:279`), the single funnel that stamps facets, region and `near`. Anything that changes agent state without going through it is invisible to belief formation forever.
-- `meet` → `Simulation.resolveMeeting` (`sim.ts:752`), which runs a whole encounter. Meeting somebody is an effect, which is how `proselytise` can walk across the village and then have an entirely ordinary encounter without a second code path for it.
+- `do` → `perform` (`agent.ts:348`), the single funnel that stamps facets, region and `near`. Anything that changes agent state without going through it is invisible to belief formation forever.
+- `meet` → `Simulation.resolveMeeting` (`sim.ts:820`), which runs a whole encounter. Meeting somebody is an effect, which is how `proselytise` can walk across the village and then have an entirely ordinary encounter without a second code path for it.
 
 ## Shape
 
@@ -41,7 +41,7 @@ Citations: `src/sim/effects.ts:32`, `src/sim/effects.ts:106`, `src/sim/agent.ts:
 ## If you change this
 
 - **Hits:** every decision site. Adding a variant means adding a `case` — the switch is exhaustive over the union, so the compiler finds them all.
-- **Does not hit:** determinism, by itself. The reducer draws no randomness; all of that stays in `exchangeEffects` (`interaction.ts:347`) and in `ActionDef.effect`.
+- **Does not hit:** determinism, by itself. The reducer draws no randomness; all of that stays in `exchangeEffects` (`interaction.ts:365`) and in `ActionDef.effect`.
 
 ## Surfaces
 

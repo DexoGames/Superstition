@@ -1,4 +1,5 @@
 import { ACTIVITIES, ACTIVITY_IDS } from './activities';
+import { days } from './time';
 
 import {
   EVENTS,
@@ -264,7 +265,7 @@ JSON: {"name": string}`,
 
   testimony(agent: Agent, belief: Belief, event: WorldEvent): void {
     if (!this.settings.testimony || !this.canSpend()) return;
-    if (this.sim.tick - this.lastTestimony < 220) return;
+    if (this.sim.tick - this.lastTestimony < days(1.1)) return;
     this.lastTestimony = this.sim.tick;
 
     const deity = belief.deityId ? this.sim.deities.get(belief.deityId) : null;
@@ -288,7 +289,7 @@ JSON: {"testimony": string}`,
       const text = str(out.testimony);
       if (!text) return;
       agent.testimony = { text, tick: this.sim.tick };
-      agent.says = { text: truncate(text, 74), until: this.sim.tick + 220 };
+      agent.says = { text: truncate(text, 74), until: this.sim.tick + days(1.1) };
       this.sim.note('voice', `${agent.name}: "${text}"`);
     });
   }
@@ -302,7 +303,7 @@ JSON: {"testimony": string}`,
    */
   sermon(religion: Religion, prophet: Agent, exemplar: Belief): void {
     if (!this.settings.sermons || !this.canSpend()) return;
-    if (this.sim.tick - this.lastSermon < 900) return;
+    if (this.sim.tick - this.lastSermon < days(4.5)) return;
     this.lastSermon = this.sim.tick;
 
     const deity = this.sim.deities.get(religion.deityId);
@@ -361,7 +362,7 @@ JSON: {"sermon": string, "activity": string, "outcome": string, "mode": "do" | "
    */
   narrateArc(arc: Arc): void {
     if (!this.settings.scripture || !this.canSpend()) return;
-    if (this.sim.tick - this.lastScripture < 700) return;
+    if (this.sim.tick - this.lastScripture < days(3.5)) return;
     this.lastScripture = this.sim.tick;
 
     const earlier = this.sim.saga

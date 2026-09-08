@@ -78,6 +78,40 @@ const FACETS_IN = new WeakMap<Term, FacetId[]>();
 const REGIONS = new WeakMap<Term, number[]>();
 const PEOPLE = new WeakMap<Term, string[]>();
 
+/**
+ * Interned leaves and pairs.
+ *
+ * A `Term` is an immutable value, so there is no reason for there to be two of
+ * any of them. Attribution builds a dozen readings of every event every Vesk
+ * perceives, and every one used to allocate fresh objects - which was the single
+ * largest source of garbage in the simulation, and worse, it defeated the memo
+ * tables above: a brand new object is never a cache hit. Interning makes the
+ * common shapes free to build and free to look up.
+ */
+const INTERNED = new Map<string, Term>();
+
+function intern(key: string, build: () => Term): Term {
+  const found = INTERNED.get(key);
+  if (found) return found;
+  const made = build();
+  INTERNED.set(key, made);
+  return made;
+}
+
+export const actTerm = (activity: ActivityId): Term =>
+  intern(`a:${activity}`, () => ({ t: 'act', activity }));
+export const facetTerm = (facet: FacetId): Term =>
+  intern(`f:${facet}`, () => ({ t: 'facet', facet }));
+export const placeTerm = (region: number): Term =>
+  intern(`p:${region}`, () => ({ t: 'place', region }));
+
+/** An act in a circumstance, an act in a place, two acts together or in order. */
+export const pairTerm = (
+  kind: 'all' | 'with' | 'then',
+  a: Term,
+  b: Term,
+): Term => intern(`${kind}(${termKey(a)},${termKey(b)})`, () => ({ t: kind, terms: [a, b] }));
+
 /** A canonical string, so two spellings of the same idea compare equal. */
 export function termKey(term: Term): string {
   const cached = KEYS.get(term);

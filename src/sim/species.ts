@@ -1,3 +1,5 @@
+import { perDay } from './time';
+
 /**
  * The Vesk.
  *
@@ -27,18 +29,43 @@ export const SPECIES = {
   many: 'the Vesk',
 };
 
-/** How fast each need drains, per tick, before circumstances are applied. */
-export const DRAIN = {
-  food: 0.0014,
-  water: 0.0022,
-  brack: 0.0002,
-  social: 0.0011,
+/**
+ * How fast each need drains over a day, before circumstances are applied.
+ *
+ * Per *day*, not per tick. A Vesk gets through a little under half a day's water
+ * before it starts to press, and about three and a half days of food. Written
+ * this way these are numbers you can reason about; written per-tick they were
+ * four decimal places nobody could hold in their head, and they silently encoded
+ * the length of a day in every one of them.
+ */
+export const DRAIN_PER_DAY = {
+  /**
+   * Eased deliberately. A Vesk should be hungry often - hunger is interesting,
+   * it makes them credulous and desperate and is half of why doctrine gets made
+   * - but it should rarely be the thing that kills them. At the old rates the
+   * round trip for a drink cost a third of every waking day, subsistence
+   * swallowed the village whole at any decent population, and the interesting
+   * part of the simulation never got to happen because everybody was walking to
+   * the river.
+   */
+  food: 0.22,
+  water: 0.26,
+  brack: 0.04,
+  social: 0.22,
   /** Vigour drains with work, not with time; this is only the idle trickle. */
-  vigour: 0.00025,
+  vigour: 0.05,
 };
 
-/** Sleep is the only thing that gives strength back. */
-export const VIGOUR_RECOVERY = 0.0075;
+export const DRAIN = {
+  food: perDay(DRAIN_PER_DAY.food),
+  water: perDay(DRAIN_PER_DAY.water),
+  brack: perDay(DRAIN_PER_DAY.brack),
+  social: perDay(DRAIN_PER_DAY.social),
+  vigour: perDay(DRAIN_PER_DAY.vigour),
+};
+
+/** Sleep is the only thing that gives strength back: a day and a half's worth. */
+export const VIGOUR_RECOVERY = perDay(1.5);
 
 /**
  * Work costs strength, but what it costs is a property of the action rather than

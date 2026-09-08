@@ -3,7 +3,7 @@ type: object
 cluster: runtime
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -35,7 +35,7 @@ Citations: `src/sim/types.ts:437`; written at `src/sim/sim.ts:897` (`sample`), `
 
 ## If you change this
 
-- **Hits:** `Simulation.sample` (`sim.ts:897`) and `History.tsx:28`, the only reader. A new field is `undefined` for every sample already taken in a running session, so the graph must tolerate gaps rather than assume the field.
+- **Hits:** `Simulation.sample` (`sim.ts:1123`) and `History.tsx:28` (`sim.stats`), the only reader. A new field is `undefined` for every sample already taken in a running session, so the graph must tolerate gaps rather than assume the field.
 - **Does not hit:** anything in the simulation. Pure output — nothing reads a sample back into behaviour.
 
 ## Surfaces

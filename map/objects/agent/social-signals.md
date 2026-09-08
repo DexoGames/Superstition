@@ -3,7 +3,7 @@ type: object
 cluster: agent
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -15,7 +15,7 @@ Three short-lived render hints the simulation emits so the player can see social
 
 The user requirement was "make it very visually obvious what is going on in an NPC's mind or actions, not just with rows of text." These three types are the answer, and they are separate from the logic that spawns them on purpose — the canvas must be able to draw a conversation that already finished.
 
-Each carries `born` and is culled by age in `step()` (`sim.ts:258`–`:261`, against `MOTE_FADE` / `LINK_FADE` / `GROUP_FADE`). They are position snapshots, not references: a `Link` holds two `Vec`s, so it survives and stays put even if one participant dies mid-fade.
+Each carries `born` and is culled by age in `step()` (`sim.ts:368`–`:261`, against `MOTE_FADE` / `LINK_FADE` / `GROUP_FADE`). They are position snapshots, not references: a `Link` holds two `Vec`s, so it survives and stays put even if one participant dies mid-fade.
 
 `Mote.loud` is the field worth keeping: it separates an act the doer has a belief about from idle fidgeting, which is what lets the canvas show *conviction* rather than just motion.
 
@@ -30,14 +30,14 @@ Citations: `src/sim/types.ts:220`, `:229`, `:237`; culled at `src/sim/sim.ts:258
 ## Connected to
 
 - **owns:** nothing.
-- **owned-by:** `Simulation.motes` / `.links` / `.groupActs` (`sim.ts:98`–`:100`).
+- **owned-by:** `Simulation.motes` / `.links` / `.groupActs` (`sim.ts:121`–`:100`).
 - **joins:** nothing by id — deliberately. They snapshot positions rather than referencing agents.
 - **looks-like-but-is-not:** `Agent.feel` and `Agent.says`. Those live on the agent and follow it as it moves; these are stamped on the world where the thing happened.
 
 ## If you change this
 
-- **Hits:** `WorldCanvas.tsx:659` (motes), `:677` (group acts) and the link drawing beside them; `spawnMote` / `spawnGroupAct` (`sim.ts:385`, `:400`); the fade constants in `sim.ts`.
-- **Does not hit:** anything the Vesk can perceive. No agent reads a mote, a link, or a group act — the group *effect* on faith is computed in `updateRites` (`religion.ts:533`) from actual co-located agents, not from a `GroupAct`. Removing these three types would leave the simulation numerically identical and the screen blank.
+- **Hits:** `WorldCanvas.tsx:371` (motes, still drawn on the 2D overlay) and `gl/GlWorld.ts:345` (group acts, and the link drawing beside them); `spawnMote` / `spawnGroupAct` (`sim.ts:444`, `:459`); the fade constants in `sim.ts`.
+- **Does not hit:** anything the Vesk can perceive. No agent reads a mote, a link, or a group act — the group *effect* on faith is computed in `updateRites` (`religion.ts:536`) from actual co-located agents, not from a `GroupAct`. Removing these three types would leave the simulation numerically identical and the screen blank.
 
 ## Surfaces
 

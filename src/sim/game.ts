@@ -1,4 +1,5 @@
 import { clamp01 } from './rng';
+import { days } from './time';
 import { ACTIVITIES, ACTIVITY_IDS, FACETS, FACET_IDS } from './activities';
 import { phraseOf, sameTerm, termKey } from './terms';
 import { EVENTS, type EventKind, type Term } from './types';
@@ -182,7 +183,7 @@ export function updateGame(sim: Simulation): void {
   if (game.mode !== 'covenant') return;
 
   if (!game.covenant) {
-    if (sim.tick < 400 || sim.living.length < 4) return;
+    if (sim.tick < days(2) || sim.living.length < 4) return;
     game.covenant = makeCovenant(sim, game.kept);
     sim.note('divine', `A commandment: ${covenantText(sim, game.covenant)}`);
     return;
@@ -193,7 +194,7 @@ export function updateGame(sim: Simulation): void {
     return;
   }
 
-  if (sim.tick % 40 !== 0) return;
+  if (sim.tick % days(0.2) !== 0) return;
   const progress = progressOf(sim, game.covenant);
   if (progress.fraction < 1) return;
 

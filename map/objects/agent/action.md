@@ -27,8 +27,8 @@ There used to be no such thing as "an action". There was an `ActionKind` union a
 - `score(s: Situation): number` — 0 means ineligible; above `PREEMPT` it overrides a commitment.
 - `target(s: Situation): Vec | null`
 - `effect(s: Situation, arrived: boolean): Effect[]`
-- `Situation` (`actions.ts:39`) is gathered once per turn by `situationOf` (`actions.ts:659`) so no score has to go and look: dread, religion, `spare`, ripe fields, unfinished houses, a cold fire, an escape from closed ground.
-- `decide` (`actions.ts:696`) scores every action and returns the best plus the ranking.
+- `Situation` (`actions.ts:40`) is gathered once per turn by `situationOf` (`actions.ts:759`) so no score has to go and look: dread, religion, `spare`, ripe fields, unfinished houses, a cold fire, an escape from closed ground.
+- `decide` (`actions.ts:817`) scores every action and returns the best plus the ranking.
 - `rite` and `wander` score 0 permanently: set from outside (`updateRites`) or reached as a fallback, never chosen.
 
 Citations: `src/sim/actions.ts:62`, `src/sim/actions.ts:88`, `src/sim/actions.ts:186`, `src/sim/actions.ts:659`, `src/sim/actions.ts:696`, `src/sim/agent.ts:185`
@@ -42,8 +42,8 @@ Citations: `src/sim/actions.ts:62`, `src/sim/actions.ts:88`, `src/sim/actions.ts
 
 ## If you change this
 
-- **Hits:** survival, immediately and across the board — every score competes with every other. `commit` interacts with `choose` (`agent.ts:185`): a same-kind decision renews the commitment **without re-targeting**, because arriving sets `target` to `null` and that null is the signal the action reads to start doing the thing. Getting this wrong once meant nobody ever finished drinking, and four villages in eight starved.
-- **Does not hit:** [Term](../belief/term.md) or facets. An action never hand-authors an act-in-a-circumstance; `perform` (`agent.ts:279`) stamps circumstances, and "chopping wood at night" stays the intersection of one act and one facet.
+- **Hits:** survival, immediately and across the board — every score competes with every other. `commit` interacts with `choose` (`agent.ts:223`): a same-kind decision renews the commitment **without re-targeting**, because arriving sets `target` to `null` and that null is the signal the action reads to start doing the thing. Getting this wrong once meant nobody ever finished drinking, and four villages in eight starved.
+- **Does not hit:** [Term](../belief/term.md) or facets. An action never hand-authors an act-in-a-circumstance; `perform` (`agent.ts:348`) stamps circumstances, and "chopping wood at night" stays the intersection of one act and one facet.
 
 ## Surfaces
 
@@ -51,7 +51,7 @@ Citations: `src/sim/actions.ts:62`, `src/sim/actions.ts:88`, `src/sim/actions.ts
 |---|---|
 | `src/ui/AgentInspector.tsx` | reads — `label`, and renders `deliberation` as scored bars |
 | `src/ui/NowPanel.tsx` | reads — the whole village's current business |
-| `src/ui/Staging.ts` | reads — the intent readout at zoom |
+| `src/ui/WorldCanvas.tsx` | reads — `intentLine` (`gl/GlWorld.ts:528`), the one-line readout drawn over a figure at zoom |
 
 ## See
 

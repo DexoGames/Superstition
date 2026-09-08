@@ -21,10 +21,10 @@ Every card carries `universe:`. It is the first thing to check, because implemen
 
 The tree is almost entirely `live`. The exceptions, in full:
 
-- **`ghost` — two dead exports.** `lastSatisfying` (`src/sim/terms.ts:151`) and `regionCentre` (`src/sim/context.ts:21`) are exported, defined, and called by nothing — not by `src/`, not by `test/mechanisms.ts`. They were left in place deliberately (audit of 2026-09-08); they are not a hook you are meant to use.
-- **`live`, but dormant by default — the Claude layer.** `src/sim/llm.ts` is fully wired (`Simulation.attachLlm()` at `src/sim/sim.ts:192` → `src/App.tsx:24` → `SignsPanel`), but `LlmLayer.enabled` stays `false` unless `ANTHROPIC_API_KEY` is present. Only `.env.example` is committed, so in a clean checkout every Claude-authored string falls back to the procedural generators in `src/sim/names.ts`. This is not dead code and deleting it breaks the Signs panel. See `objects/runtime/llm-layer.md`.
-- **Two needless exports.** `noveltyOf` and `socialSupport` (`src/sim/beliefs.ts:116`, `:138`) are used only inside `beliefs.ts`. Live, but not API.
-- **`quarrels` (`src/sim/conflict.ts:28`) is called only from `test/mechanisms.ts` and `src/ui/AgentInspector.tsx`.** The encounter field finds contradictions itself (`interaction.ts:106`) rather than going through it. Live, and worth keeping as the readable predicate, but it is not on the hot path.
+- **`ghost` — two dead exports.** `lastSatisfying` (`src/sim/terms.ts:226`) and `regionCentre` (`src/sim/context.ts:35`) are exported, defined, and called by nothing — not by `src/`, not by `test/mechanisms.ts`. They were left in place deliberately (audit of 2026-09-08); they are not a hook you are meant to use.
+- **`live`, but dormant by default — the Claude layer.** `src/sim/llm.ts` is fully wired (`Simulation.attachLlm()` at `src/sim/sim.ts:225` → `src/App.tsx:31` → `SignsPanel`), but `LlmLayer.enabled` stays `false` unless `ANTHROPIC_API_KEY` is present. Only `.env.example` is committed, so in a clean checkout every Claude-authored string falls back to the procedural generators in `src/sim/names.ts`. This is not dead code and deleting it breaks the Signs panel. See `objects/runtime/llm-layer.md`.
+- **Two needless exports.** `noveltyOf` and `socialSupport` (`src/sim/beliefs.ts:156`, `:138`) are used only inside `beliefs.ts`. Live, but not API.
+- **`quarrels` (`src/sim/conflict.ts:29`) is called only from `test/mechanisms.ts` and `src/ui/AgentInspector.tsx`.** The encounter field finds contradictions itself (`interaction.ts:103`) rather than going through it. Live, and worth keeping as the readable predicate, but it is not on the hot path.
 
 ## Where the source of truth sits
 

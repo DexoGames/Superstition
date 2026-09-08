@@ -1,5 +1,6 @@
 import { Rng, clamp01, dist, nextId, resetIds } from './rng';
-import { regionName as regionNameOf, regionAt, daylight, isNight } from './context';
+import { days, oncePer, perDay } from './time';
+import { REGION_COUNT, regionName as regionNameOf, regionAt, daylight, isNight } from './context';
 import { activitiesIn } from './terms';
 import { updateEconomy, makeStructure, warmthAt } from './economy';
 import { World } from './world';
@@ -15,9 +16,12 @@ import {
   maybeFuse,
   maybeProtective,
   decayBeliefs,
+  HUNCH_SWEEP,
+  decayHunches,
   makeBelief,
   perceiveEvent,
   resolveExpectations,
+  wardOff,
   type BeliefContext,
 } from './beliefs';
 import { ensureDeity, euhemerise, updateFaiths, updateRites } from './religion';
@@ -68,21 +72,29 @@ import {
 export const DEFAULT_PARAMS: SimParams = {
   superstitionRate: 0.13,
   transmissionRate: 0.7,
-  attributionWindow: 40,
-  expectationWindow: 110,
+  attributionWindow: 96,
+  expectationWindow: 264,
   congregationSize: 5,
   populationCap: 44,
-  naturalEventRate: 0.055,
+  /**
+   * Per tick, so it must be derived from the day rather than written flat: at a
+   * higher tick resolution a bare constant here silently multiplies how often
+   * the sky does something, and a village that used to see eleven events a day
+   * starts seeing twenty-six and is struck to pieces inside a season.
+   */
+  naturalEventRate: perDay(11),
   mutationRate: 0.08,
 };
 
 const START_POPULATION = 22;
-const FAITH_INTERVAL = 40;
-const STAT_INTERVAL = 25;
-const EVENT_FADE = 70;
-const MOTE_FADE = 26;
-const LINK_FADE = 30;
-const GROUP_FADE = 36;
+/** What is left of a screen shake after a day, so it eases at the same rate. */
+const SHAKE_DECAY = Math.pow(1e-7, 1 / days(1));
+const FAITH_INTERVAL = days(0.2);
+const STAT_INTERVAL = days(0.125);
+const EVENT_FADE = days(0.35);
+const MOTE_FADE = days(0.13);
+const LINK_FADE = days(0.15);
+const GROUP_FADE = days(0.18);
 
 export interface ActiveEvent extends WorldEvent {
   born: number;
@@ -117,11 +129,21 @@ export class Simulation {
   toldArcs = new Set<string>();
   stats: StatSample[] = [];
 
-  /** Where the village is. Houses, fields and fires cluster around it. */
+  /**
+   * Where the village *is*, which is not where it was founded.
+   *
+   * Derived, and eased, from where the houses stand and where people actually
+   * spend their time. Nothing decides to move a village and there is no
+   * migration routine: if a stretch of ground acquires a bad name, dread makes
+   * people avoid it, avoiding it means they are somewhere else, being somewhere
+   * else means the next roof goes up there, and one day the village is a mile
+   * from where it started and nobody ever took a vote. Faith pulls the other
+   * way, because the cairn does not move and the devout keep walking back to it.
+   */
   village: Vec = { x: 0, y: 0 };
   /** The communal pile. Wood becomes houses and fires; grain becomes dinner. */
   store = { wood: 14, grain: 12 };
-  regionNames: (string | null)[] = new Array(9).fill(null);
+  regionNames: (string | null)[] = new Array(REGION_COUNT).fill(null);
 
   favour = 45;
   selectedId: string | null = null;
@@ -151,6 +173,13 @@ export class Simulation {
   lastKilling = -9999;
   /** How many have been killed by the others. Watched by the tests. */
   killings = 0;
+  /**
+   * How many of those happened while the village was above its own hardship
+   * baseline. Recorded at the moment rather than inferred at the end, because a
+   * village that killed somebody in a bad season and then recovered looks, by
+   * the time anybody checks, exactly like one that did it in a good one.
+   */
+  killingsUnderDuress = 0;
   /** Set by spreadBelief so a meeting can be read after its effects have landed. */
   private lastAdopted: Belief | null = null;
 
@@ -218,7 +247,7 @@ export class Simulation {
   step(): void {
     this.tick += 1;
     this.favour = Math.min(MAX_FAVOUR, this.favour + FAVOUR_REGEN);
-    this.shake *= 0.92;
+    this.shake *= SHAKE_DECAY;
 
     // In a crisis people reach harder for explanations, which is exactly when
     // new doctrine gets invented.
@@ -237,9 +266,11 @@ export class Simulation {
       updateAgent(this, agent);
       structureEffects(this, agent);
       resolveExpectations(this.ctx, agent);
+      if (this.tick % HUNCH_SWEEP === 0) decayHunches(agent);
+      this.settleDread(agent);
       for (const lost of decayBeliefs(agent)) {
         // Only worth remembering if they really held it once.
-        if (lost.hits < 2 || this.tick - lost.bornTick < 800) continue;
+        if (lost.hits < 2 || this.tick - lost.bornTick < days(4)) continue;
         record(this, 'belief_lost', {
           actor: agent.id,
           actorName: agent.name,
@@ -260,18 +291,21 @@ export class Simulation {
     updateRites(this);
 
     if (this.tick % FAITH_INTERVAL === 0) updateFaiths(this);
-    if (this.tick % 120 === 0) updateStructures(this);
+    if (this.tick % days(0.6) === 0) updateStructures(this);
     updateEconomy(this);
     if (this.tick % STAT_INTERVAL === 0) this.sample();
-    // Two chances rather than one: the Vesk now have more ways to die, and a
-    // village that cannot replace its dead is a village on a timer.
-    if (this.tick % 170 === 0) {
+    /**
+     * Two chances rather than one. The check that stops a village outgrowing its
+     * ground is that hungry people do not have children; slowing this down as
+     * well simply meant a village could not replace what it lost.
+     */
+    if (this.tick % days(0.85) === 0) {
       this.maybeBirth();
       this.maybeBirth();
     }
-    if (this.tick % 300 === 0) sift(this);
+    if (this.tick % days(1.5) === 0) sift(this);
     updateGame(this);
-    if (this.tick % 50 === 0) this.readHardship();
+    if (this.tick % days(0.25) === 0) this.readHardship();
 
     this.activeEvents = this.activeEvents.filter((e) => this.tick - e.born < EVENT_FADE);
     this.motes = this.motes.filter((m) => this.tick - m.born < MOTE_FADE);
@@ -314,7 +348,7 @@ export class Simulation {
         'faith',
         'The rite has not kept them fed. People have started asking what the rule is even for.',
       );
-    } else if (!shaken && this.crisisSince !== null && this.tick - this.crisisSince > 600) {
+    } else if (!shaken && this.crisisSince !== null && this.tick - this.crisisSince > days(3)) {
       this.crisisSince = null;
       this.note('faith', 'Things are easier again. What people settled on during the bad stretch is what they keep.');
     }
@@ -325,6 +359,30 @@ export class Simulation {
   }
 
   /**
+   * A stretch of being frightened of one particular thing has ended without it
+   * coming back. Something gets the credit.
+   */
+  private settleDread(agent: Agent): void {
+    if (!agent.dread || this.tick <= agent.dread.until) return;
+    const feared = agent.dread.outcome;
+    const born = wardOff(this.ctx, agent);
+    agent.dread = null;
+    if (!born) return;
+    agent.feel = { kind: 'epiphany', until: this.tick + days(0.6) };
+    this.note(
+      'belief',
+      `${agent.name} has been waiting for ${EVENTS[feared].label.toLowerCase()} and it has not come. ${this.beliefLine(born)}`,
+    );
+    record(this, 'belief_formed', {
+      actor: agent.id,
+      actorName: agent.name,
+      lineage: born.lineage,
+      detail: `${this.beliefClause(born)}.`,
+    });
+    if (born.emotion > 0.3 && !agent.news) this.carryNews(agent, born);
+  }
+
+  /**
    * A belief that has just been answered, and answered convincingly, does not
    * stay in one head. Its holder goes looking for someone to tell.
    */
@@ -332,7 +390,7 @@ export class Simulation {
     if (agent.news) return;
     for (const belief of agent.beliefs) {
       if (belief.confidence < 0.78) continue;
-      if (this.tick - belief.lastReinforced > 4) continue;
+      if (this.tick - belief.lastReinforced > days(0.02)) continue;
       if (!this.rng.chance(0.35 * (0.3 + agent.traits.charisma))) continue;
       this.carryNews(agent, belief);
       return;
@@ -344,7 +402,7 @@ export class Simulation {
    * decides to do this; it is just easier to hold one rule than two.
    */
   private maybeCompound(agent: Agent): void {
-    if (!this.rng.chance(0.00035 * (0.4 + agent.traits.conformity))) return;
+    if (!this.rng.chance(oncePer(1190) * (0.4 + agent.traits.conformity))) return;
     const fused = maybeFuse(this.ctx, agent);
     if (!fused) return;
     this.note('belief', `${agent.name} has started saying it is all one thing: ${this.beliefLine(fused)}`);
@@ -365,19 +423,19 @@ export class Simulation {
    */
   private maybeWard(agent: Agent): void {
     if (agent.needs.safety > 0.75) return;
-    if (!this.rng.chance(0.00012 * (0.3 + agent.traits.anxiety))) return;
+    if (!this.rng.chance(oncePer(3470) * (0.3 + agent.traits.anxiety))) return;
 
     const feared = agent.beliefs.find((b) => b.mode === 'avoid' && b.confidence > 0.4);
     const kind = feared?.outcome ?? this.rng.pick(['lightning', 'storm', 'blight', 'illness'] as const);
     const born = maybeProtective(this.ctx, agent, kind);
     if (!born) return;
-    agent.feel = { kind: 'epiphany', until: this.tick + 120 };
+    agent.feel = { kind: 'epiphany', until: this.tick + days(0.6) };
     this.note('belief', `${agent.name}: ${this.beliefLine(born)}`);
   }
 
   carryNews(agent: Agent, belief: Belief): void {
-    agent.news = { beliefId: belief.id, told: [], until: this.tick + 420 };
-    agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + 200 };
+    agent.news = { beliefId: belief.id, told: [], until: this.tick + days(2.1) };
+    agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + days(1) };
     this.note('belief', `${agent.name} goes looking for someone to tell.`);
   }
 
@@ -623,6 +681,7 @@ export class Simulation {
     if (cause === 'mob') {
       this.lastKilling = this.tick;
       this.killings += 1;
+      if (this.hardship > this.hardshipBaseline) this.killingsUnderDuress += 1;
     }
     this.note(
       'life',
@@ -652,7 +711,16 @@ export class Simulation {
     const living = this.agents.filter((a) => a.alive);
     if (living.length >= this.params.populationCap || living.length < 2) return;
 
-    const candidates = living.filter((a) => a.needs.food > 0.4 && a.age > 400 && a.health > 0.55);
+    /**
+     * There has to be something to feed a child with. That is a condition, not a
+     * policy: the ceiling on how big a village gets is spoilage in
+     * `updateEconomy`, which quietly takes a share of whatever is put by, so a
+     * good site cannot accumulate without limit and scarcity can always come
+     * back.
+     */
+    if (this.store.grain < 0.5) return;
+
+    const candidates = living.filter((a) => a.needs.food > 0.45 && a.age > days(2) && a.health > 0.55);
     if (candidates.length < 2) return;
 
     const parentA = this.rng.pick(candidates);
@@ -788,7 +856,7 @@ export class Simulation {
 
     if (spread) {
       const listener = spread.originId === a.id ? b : a;
-      listener.says = { text: truncate(this.beliefLine(spread), 74), until: this.tick + 160 };
+      listener.says = { text: truncate(this.beliefLine(spread), 74), until: this.tick + days(0.8) };
     }
     if (report.text) this.note(report.noteKind, report.text);
     if (report.story) {
@@ -861,7 +929,7 @@ export class Simulation {
     const copy = adopt(this.beliefContext(), from, to, belief);
     if (!copy) return;
     this.lastAdopted = copy;
-    if (heat > 0.5) to.feel = { kind: 'epiphany', until: this.tick + 90 };
+    if (heat > 0.5) to.feel = { kind: 'epiphany', until: this.tick + days(0.45) };
   }
 
   private takeAdopted(): Belief | null {
@@ -973,6 +1041,7 @@ export class Simulation {
       },
       ensureDeity: (agent, event, salience) => ensureDeity(this, agent, event, salience),
       note: (kind, text) => this.note(kind, text),
+      regionOf: (pos) => regionAt(this, pos),
       entrenchmentOf: (agent, belief) => {
         if (!agent.religionId) return 0;
         const religion = this.religions.get(agent.religionId);

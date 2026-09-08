@@ -11,7 +11,7 @@ seeps, so a few places on the map are quietly necessary to everyone; they tire, 
 village is also a village that cannot build; and deprived of brack they lose the thread, stop
 answering, and walk out of the village — which the others notice, and explain.
 
-Thirty of them live on an island. They chop wood, raise houses, sow fields, keep a fire in, eat,
+Forty-odd of them live on an island ninety-six tiles across. They chop wood, raise houses, sow fields, keep a fire in, eat,
 sleep, argue — and they fidget: they hum, they stack stones, they spin around three times for no
 reason. Then something happens in the sky, and one of them decides it happened *because* of what
 they were doing. Or where they were. Or the hour. Or who was standing there. They run to tell
@@ -27,6 +27,10 @@ npm run dev
 ```
 
 Opens at `http://localhost:5273`. No API key needed.
+
+A day is 480 ticks and the default speed runs one in about forty seconds, which
+is slow enough to follow one Vesk through a morning — there are two slower steps
+below it for watching one person, and two faster for watching a century.
 
 ## Two modes
 
@@ -100,10 +104,11 @@ then[act(chant), act(kneel)]      chanting, and then kneeling
 any[act(chant), act(hum)]         either chanting or humming
 ```
 
-Every remembered occasion is read all of those ways at once, and the readings compete in one
-weighted draw. Strike them repeatedly while they chop wood in one place at night and they may
-conclude that chopping is dangerous, that the *night* is dangerous, that the *north woods* are
-dangerous, or that it was the stick they snapped on the way. **You are conditioning; they are
+Every remembered occasion is read all of those ways at once, and every reading that holds up gets
+weight — none of them wins outright. Strike them repeatedly while they chop wood in one place at
+night and they may come to hold that chopping is dangerous, that the *night* is dangerous, that the
+*north woods* are dangerous, or that it was the stick they snapped on the way; which one hardens
+first depends on what else has been happening to them, and to no one else in quite the same way. **You are conditioning; they are
 guessing what you are conditioning on.**
 
 Composites arise unprompted: two acts done close together get read as one rite, and two rites a
@@ -120,6 +125,47 @@ night keeps the lightning off*. The third is the interesting one: it is confirme
 happening, which is what usually happens, and refuted only when the feared thing arrives anyway.
 That asymmetry makes protective rites by far the most durable belief in the model. They had to be
 deliberately damped after they swept the board on the first run.
+
+### Suspicion accumulates; it is not drawn
+
+Attribution used to be a lottery. An event happened, every reading of the last
+few minutes was weighted, one was drawn, and a fully-formed conviction appeared.
+That made the *content* of belief random and the *process* identical every time —
+which is why villages felt simultaneously arbitrary and samey, and why a drought
+that ruined the same field five summers running produced five unrelated guesses
+instead of one hardening certainty about that field.
+
+Every Vesk now keeps a **ledger of hunches**: things half-noticed, not yet
+believed. Every reading of every event adds a little weight to one, weighted by
+novelty exactly as before. Hunches decay over weeks, so coincidence that does not
+repeat fades out. A belief crystallises only when one has accumulated enough —
+and never from a single occasion, however dramatic. What you end up believing is
+the thing that actually kept happening.
+
+Novelty still does its work, and it now shows up as *how much a coincidence is
+worth to you* rather than as which ticket won. After the same two lightning
+strikes, a Vesk who has never chopped wood suspects the chopping at 5.6; one who
+has chopped wood every day of his life suspects it at 3.2. He has no good
+candidate, so it takes far more to convince him of anything at all.
+
+### Fear, and the rites it invents
+
+Something bad and close puts a Vesk in **dread of that particular thing**. While
+dreading they fidget four times as often and reach by preference for acts they
+have *hardly ever performed* — whatever they have been doing all their lives has
+plainly not been keeping them safe. If the feared thing does not come back, the
+unusual thing they did takes the credit, and a protective rite is born. This is
+the most natural superstition there is and the old model had no room for it at
+all: a near miss set a mood flag for a few minutes and changed no behaviour.
+
+### Want makes people credulous
+
+Hunger, thirst, fear and injury all raise how much a coincidence deposits, and
+how readily somebody takes on what they are told. A fed, watered, warm village
+weighs evidence about as well as anybody can. A hungry one is looking much harder
+for a reason. Which is why hard times are when doctrine gets made, and why the
+interesting thing to do to a village is not to kill it but to make it
+uncomfortable.
 
 ### Novelty is what decides — the psychology
 
@@ -162,6 +208,30 @@ Dread of a place is weighed against how badly they need what is there — not ov
 mild worry loses to thirst. A deep conviction does not, and a Vesk who believes hard enough will
 walk past the near shore to a further one, or go without. Nothing decides which of those happens;
 the numbers do.
+
+## Leaving
+
+There is no migration routine, and nothing in the simulation ever decides to
+move a village. The village *centre* is simply a weighted mean of the roofs and
+the people, eased over seasons — and everything else follows from conditions that
+already existed.
+
+Ground that keeps producing disasters accumulates a **reputation**: a second road
+to suspecting a place, alongside novelty. This matters because novelty alone says
+the valley you have lived in all your life is the last place on earth you would
+blame, however many times it has flooded — which is not how anybody works. A
+place you know far too well and which keeps doing this to you is exactly the
+place that gets a name.
+
+That name becomes an `avoid` belief about the ground, which becomes region dread,
+which quietly routes every target selection somewhere else. Being somewhere else
+is what moves the centre; the centre is where the next roof gets sited; roofs
+nobody sleeps under fall down. A season later the village is half a mile from
+where it was and nobody proposed it.
+
+Faith pulls the other way, and that is the tension you asked for: the cairn does
+not move, the devout keep walking back to it, and their bodies are in that
+average too. A pious village drags its heels. A faithless one is gone.
 
 ## The village
 
@@ -334,11 +404,13 @@ Observe mode sets no commandment at all.
 
 ```
 src/sim/
+  time.ts        the day is the unit; every rate is written per-day, not per-tick
   species.ts     what the Vesk are, and the rates their bodies run at
   activities.ts  every act, its glyph, and novelty()
   terms.ts       the expression tree beliefs are about; matching and composition
   context.ts     regions, time of day, and what is true about a moment
-  beliefs.ts     ★ multi-reading attribution, novelty weighting, the three rule kinds
+  beliefs.ts     ★ the hunch ledger: multi-reading attribution, novelty weighting,
+                 accumulation, dread and the rites it invents, the three rule kinds
   economy.ts     wood, houses, fields, fires, seeps
   religion.ts    gods, syncretism, congregations, prophets, rites, schism,
                  veneration, euhemerisation, entrenchment
@@ -360,10 +432,11 @@ src/sim/
   sim.ts         tick loop, the encounter pass, events, god powers, hardship and crisis
   llm.ts         the Claude layer, queued and budgeted
 src/ui/
-  Figure.ts      procedurally animated Vesk; one pose row per activity
-  Staging.ts     what the village is doing as a village: territory, processions,
-                 a crowd closing in, what somebody is walking towards and why
-  WorldCanvas.tsx  camera, figures, icons, sigils, lighting, buildings, labels
+  gl/Renderer.ts hand-rolled WebGL2: one instanced draw for the ground, one
+                 triangle batch for everything with a shape. No dependency.
+  gl/GlWorld.ts  the world painted into that batch - ground, buildings, figures
+  Figure.ts      the pose table the figures are still computed from, per frame
+  WorldCanvas.tsx  camera, input, and the 2D overlay that carries only words
   NowPanel.tsx   the live feed, and the whole village's current business
   SagaPanel.tsx  the history: eras, threads, weight
 ```

@@ -1,3 +1,4 @@
+import { perDay } from './time';
 import type { EventKind } from './types';
 
 export type PowerId =
@@ -49,4 +50,4 @@ export const MAX_FAVOUR = 100;
  * Slow enough that intervening is a decision: about twenty seconds of world time
  * for a rainbow, a minute or so for a bolt of lightning.
  */
-export const FAVOUR_REGEN = 0.05;
+export const FAVOUR_REGEN = perDay(10);

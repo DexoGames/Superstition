@@ -3,7 +3,7 @@ type: object
 cluster: belief
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -15,7 +15,7 @@ One Vesk's held idea: this subject, in this mode, brings about this outcome. The
 
 Three things in the shape are doing real work and are easy to break by tidying:
 
-**`mode` has three values, not two.** `do` (a rite) and `avoid` (a taboo) both predict something happening. `prevent` predicts *nothing* happening — and is therefore confirmed by silence, which is what usually occurs. This makes preventive beliefs structurally the most durable of the three and, uncorrected, they sweep the board: an early build had 16 of 30 ideas held by literally everyone. The damping that stops that is in the confirmation strength at `beliefs.ts:242` onward, not in the type.
+**`mode` has three values, not two.** `do` (a rite) and `avoid` (a taboo) both predict something happening. `prevent` predicts *nothing* happening — and is therefore confirmed by silence, which is what usually occurs. This makes preventive beliefs structurally the most durable of the three and, uncorrected, they sweep the board: an early build had 16 of 30 ideas held by literally everyone. The damping that stops that is in the confirmation strength at `beliefs.ts:431` onward, not in the type.
 
 **`missRate` is an EMA, not a ratio.** It is what produces the partial reinforcement extinction effect: a belief that was intermittently rewarded during acquisition has already established silence as normal, so later silence does not refute it. A plain hits/misses ratio does not reproduce this.
 
@@ -40,8 +40,8 @@ Citations: `src/sim/types.ts:146`, `:149`, `:168`, `:179`, `src/sim/beliefs.ts:4
 
 ## If you change this
 
-- **Hits:** `confirmBelief` / `disconfirmBelief` (`beliefs.ts:149`, `:173`); `decayBeliefs` and `prune` (`:674`, `:681`); `adopt` (`:534`) which copies beliefs between agents, and `resolve` (`interaction.ts:262`) which decides whether that happens; `updateFaiths` (`religion.ts:247`) which reads lineage prevalence to found and split sects; `contradicts` (`conflict.ts:19`) which compares mode and subject; `progressOf` (`game.ts:86`) which counts holders; `beliefCensus` (`sim.ts:965`); every panel in `src/ui/`.
-- **Does not hit:** the [economy](../world/structure.md) and the needs loop. A Vesk eats, drinks, and builds identically whatever it believes — dread reaches behaviour only through `dreadOf` (`beliefs.ts:709`) and `isForbidden` (`structures.ts:312`), never through `Belief` directly.
+- **Hits:** `confirmBelief` / `disconfirmBelief` (`beliefs.ts:191`, `:173`); `decayBeliefs` and `prune` (`:674`, `:681`); `adopt` (`:534`) which copies beliefs between agents, and `resolve` (`interaction.ts:273`) which decides whether that happens; `updateFaiths` (`religion.ts:248`) which reads lineage prevalence to found and split sects; `contradicts` (`conflict.ts:20`) which compares mode and subject; `progressOf` (`game.ts:87`) which counts holders; `beliefCensus` (`sim.ts:1191`); every panel in `src/ui/`.
+- **Does not hit:** the [economy](../world/structure.md) and the needs loop. A Vesk eats, drinks, and builds identically whatever it believes — dread reaches behaviour only through `dreadOf` (`beliefs.ts:991`) and `isForbidden` (`structures.ts:316`), never through `Belief` directly.
 
 ## Surfaces
 

@@ -134,6 +134,11 @@ button {
   overflow: hidden;
 }
 
+.stack { position: relative; }
+.stack canvas { position: absolute; inset: 0; }
+/* The GL layer paints the world; the 2D layer above it carries only words. */
+.stack canvas:last-child { background: transparent; }
+
 .canvas-wrap canvas {
   display: block;
   image-rendering: auto;

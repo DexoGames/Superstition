@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 consumes: [../objects/belief/belief.md, ../objects/religion/deity.md]
 produces: [../objects/religion/religion.md, ../objects/world/structure.md]
 ---
@@ -17,7 +17,7 @@ Takes the beliefs currently held across the village. Founds faiths where a linea
 
 ## Why this shape
 
-**Gods are discovered, not configured.** `ensureDeity` (`religion.ts:26`) is called when a belief needs somebody to credit, and prefers an existing god weighted by `evidence + 1` (`:46`, `:55`, `:130`). That preference is why a village converges on two or three gods rather than accumulating one per belief.
+**Gods are discovered, not configured.** `ensureDeity` (`religion.ts:27`) is called when a belief needs somebody to credit, and prefers an existing god weighted by `evidence + 1` (`:46`, `:55`, `:130`). That preference is why a village converges on two or three gods rather than accumulating one per belief.
 
 **Entrenchment is the "faith hardens with age" mechanism, and it has an escape hatch.** It grows toward how settled the congregation is (`:430`) and resists schism directly (`:471`), but the schism threshold is `0.3 - entrenchment * 0.22` normally and a flat `0.45` during a crisis (`:400`). So an old faith is nearly unsplittable *until things go wrong* — which is precisely when real ones split.
 
@@ -27,7 +27,7 @@ Takes the beliefs currently held across the village. Founds faiths where a linea
 
 ## Steps
 
-1. `updateVeneration` — who is being talked about — `religion.ts:156`.
+1. `updateVeneration` — who is being talked about — `religion.ts:157`.
 2. `euhemerise` on the death of a venerated Vesk — `:194`.
 3. `updateFaiths`, every `FAITH_INTERVAL = 40` ticks — `:247`:
    - `syncretise` merges gods that have converged, recording the loser in `absorbed` — `:249`.

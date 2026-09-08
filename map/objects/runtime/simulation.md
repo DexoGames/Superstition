@@ -19,9 +19,9 @@ The whole world in one object: state, the tick loop, and the mutation methods ev
 
 **`living` is a filtered view, not a second list.** `agents` keeps the dead so that `agentsById` lookups from beliefs, grudges and story records still resolve after a death.
 
-**`params` is a per-run copy of `DEFAULT_PARAMS`**, and one field is written at runtime: `superstitionRate` is multiplied by 1.6 while `inCrisis` (`sim.ts:227`). Crisis is therefore not a separate mode — it is a scalar the whole belief system is more sensitive under.
+**`params` is a per-run copy of `DEFAULT_PARAMS`**, and one field is written at runtime: `superstitionRate` is multiplied by 1.6 while `inCrisis` (`sim.ts:357`). Crisis is therefore not a separate mode — it is a scalar the whole belief system is more sensitive under.
 
-**`Simulation` is also the seam the decision modules talk through.** `actions.ts` and `interaction.ts` never import it for values, only for the type; what they need arrives as a context object (`encounterCtx`, `sim.ts:873`, the same pattern as `beliefContext`). The methods `resolveMeeting`, `perform`, `drawIn`, `spreadBelief` and `warmthAt` exist so the [Effect](effect.md) reducer has somewhere to dispatch to without those modules reaching back into the hub.
+**`Simulation` is also the seam the decision modules talk through.** `actions.ts` and `interaction.ts` never import it for values, only for the type; what they need arrives as a context object (`encounterCtx`, `sim.ts:945`, the same pattern as `beliefContext`). The methods `resolveMeeting`, `perform`, `drawIn`, `spreadBelief` and `warmthAt` exist so the [Effect](effect.md) reducer has somewhere to dispatch to without those modules reaching back into the hub.
 
 ## Shape
 
@@ -32,7 +32,7 @@ The whole world in one object: state, the tick loop, and the mutation methods ev
 - Output: `chronicle`, `story`, `saga`, `toldArcs`, `stats`, `scripture`, `activeEvents`, `motes`, `links`, `groupActs`.
 - Game: `game`, `favour`, `shake`.
 - Conflict: `lastKilling` (feeds the decaying `sated` term, no longer a cooldown), `killings` (watched by the test suite, since violence has no gate to assert on any more).
-- `DEFAULT_PARAMS` (`sim.ts:57`): `superstitionRate` .13, `transmissionRate` .7, `attributionWindow` 40, `expectationWindow` 110, `congregationSize` 5, `populationCap` 44, `naturalEventRate` .055, `mutationRate` .08.
+- `DEFAULT_PARAMS` (`sim.ts:72`): `superstitionRate` .13, `transmissionRate` .7, `attributionWindow` 40, `expectationWindow` 110, `congregationSize` 5, `populationCap` 44, `naturalEventRate` .055, `mutationRate` .08.
 - Run constants (`sim.ts:67`–`:74`): `START_POPULATION` 22, `FAITH_INTERVAL` 40, `STAT_INTERVAL` 25, and the four fade windows.
 
 Citations: `src/sim/sim.ts:70`, `:93`, `:220`, `:227`, `:704` (`encounterPass`), `:752` (`resolveMeeting`), `:816` (`pressurePass`), `:873` (`encounterCtx`)
@@ -46,7 +46,7 @@ Citations: `src/sim/sim.ts:70`, `:93`, `:220`, `:227`, `:704` (`encounterPass`),
 
 ## If you change this
 
-- **Hits:** potentially everything. Two specific traps: (1) **field order and call order change the RNG sequence.** Any edit that draws a different number of `rng` values reshuffles every seed, so a single-seed comparison against a previous run proves nothing — see `../../effects/CONTEXT.md`. (2) **`beliefContext()` / `makeContext()` (`sim.ts:795`, `:800`)** is the adapter `beliefs.ts` sees; a new field the belief engine needs must be added there too or it is invisible.
+- **Hits:** potentially everything. Two specific traps: (1) **field order and call order change the RNG sequence.** Any edit that draws a different number of `rng` values reshuffles every seed, so a single-seed comparison against a previous run proves nothing — see `../../effects/CONTEXT.md`. (2) **`beliefContext()` / `makeContext()` (`sim.ts:1025`, `:1030`)** is the adapter `beliefs.ts` sees; a new field the belief engine needs must be added there too or it is invisible.
 - **Does not hit:** `src/ui/Figure.ts` and `src/sim/sigil.ts`, which are pure renderers over primitives and take no `Simulation`.
 
 ## Surfaces

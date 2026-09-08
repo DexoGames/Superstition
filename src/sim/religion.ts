@@ -1,4 +1,5 @@
 import { clamp01, dist, nextId } from './rng';
+import { days } from './time';
 import { ACTIVITIES } from './activities';
 import { deityEpithet, deityName, religionColour, religionName } from './names';
 import { perform } from './agent';
@@ -12,10 +13,10 @@ function riteAct(belief: Belief) {
   return activitiesIn(belief.subject)[0] ?? 'kneel';
 }
 
-export const RITE_INTERVAL = 520;
+export const RITE_INTERVAL = days(2.6);
 /** A village this size cannot sustain an unbounded number of sects. */
 const MAX_RELIGIONS = 5;
-const GATHER_TIMEOUT = 260;
+const GATHER_TIMEOUT = days(1.3);
 
 /**
  * Hyperactive agency detection, resolved.
@@ -316,7 +317,7 @@ function foundReligion(
     schismOf: schismOf?.id ?? null,
     entrenchment: 0,
     lastSchismTick: sim.tick,
-    nextRite: sim.tick + 120,
+    nextRite: sim.tick + days(0.6),
     riteState: 'idle',
     ritesPerformed: 0,
   };
@@ -417,7 +418,7 @@ function refreshReligion(sim: Simulation, religion: Religion): void {
  * people who have never known it to be in question.
  */
 function updateEntrenchment(sim: Simulation, religion: Religion, members: Agent[]): void {
-  const age = Math.min(1, (sim.tick - religion.foundedTick) / 14000);
+  const age = Math.min(1, (sim.tick - religion.foundedTick) / days(70));
   const kept = Math.min(1, religion.ritesPerformed / 24);
   const bornInto =
     members.filter((m) => m.parentIds.length > 0 && sim.tick - m.age > religion.foundedTick).length /
@@ -468,8 +469,8 @@ function maybeSchism(sim: Simulation, religion: Religion, members: Agent[]): voi
   // entrenched faith is close to unsplittable.
   const shaken = sim.inCrisis;
   if (members.length < (shaken ? 7 : 10)) return;
-  if (sim.tick - religion.foundedTick < (shaken ? 1200 : 2000)) return;
-  if (sim.tick - religion.lastSchismTick < (shaken ? 2000 : 4000)) return;
+  if (sim.tick - religion.foundedTick < (shaken ? days(6) : days(10))) return;
+  if (sim.tick - religion.lastSchismTick < (shaken ? days(10) : days(20))) return;
   if (!shaken && sim.rng.next() < religion.entrenchment * 0.85) return;
 
   const agreement = (a: Agent) =>
@@ -555,7 +556,7 @@ export function updateRites(sim: Simulation): void {
         if (present.length >= 2) performRite(sim, religion, present);
         else sim.note('rite', `${religion.name} wait at the high place. Too few come.`);
         religion.riteState = 'idle';
-        religion.nextRite = sim.tick + RITE_INTERVAL + sim.rng.int(160);
+        religion.nextRite = sim.tick + RITE_INTERVAL + sim.rng.int(days(0.8));
       }
     }
   }
@@ -602,7 +603,7 @@ function performRite(sim: Simulation, religion: Religion, present: Agent[]): voi
     cairn.lastTended = sim.tick;
   }
 
-  sim.riteFlash = { pos: religion.holySite, until: sim.tick + 90, colour: religion.colour };
+  sim.riteFlash = { pos: religion.holySite, until: sim.tick + days(0.45), colour: religion.colour };
   sim.note(
     'rite',
     `${present.length} of ${religion.name} ${ACTIVITIES[riteAct(exemplar)].verb} together at the high place. They are waiting for ${EVENTS[exemplar.outcome].label.toLowerCase()}.`,
@@ -650,8 +651,8 @@ function centroid(members: Agent[]): Vec {
 function highPlaceNear(sim: Simulation, near: Vec): Vec {
   let best = near;
   let bestScore = -Infinity;
-  for (let dy = -6; dy <= 6; dy++) {
-    for (let dx = -6; dx <= 6; dx++) {
+  for (let dy = -9; dy <= 9; dy++) {
+    for (let dx = -9; dx <= 9; dx++) {
       const x = Math.floor(near.x + dx);
       const y = Math.floor(near.y + dy);
       const tile = sim.world.at(x, y);
@@ -669,7 +670,7 @@ function highPlaceNear(sim: Simulation, near: Vec): Vec {
 function offsetSite(sim: Simulation, from: Vec): Vec {
   for (let attempt = 0; attempt < 40; attempt++) {
     const angle = sim.rng.next() * Math.PI * 2;
-    const r = sim.rng.range(6, 12);
+    const r = sim.rng.range(10, 20);
     const p = { x: from.x + Math.cos(angle) * r, y: from.y + Math.sin(angle) * r };
     if (sim.world.inBounds(p) && !sim.world.isWater(p)) return highPlaceNear(sim, p);
   }

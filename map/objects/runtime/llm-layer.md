@@ -3,7 +3,7 @@ type: object
 cluster: runtime
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/llm.ts
 ---
 
@@ -13,7 +13,7 @@ The Claude layer: an optional, budgeted, fire-and-forget job queue that writes t
 
 ## Universe note — read this first
 
-**`universe: live`, but dormant in a clean checkout.** It is fully wired: `Simulation.attachLlm()` (`sim.ts:192`) → `App.tsx:24` → `SignsPanel`. But `enabled` starts `false` and is only set by `probe()` (`llm.ts:70`), which asks the dev-server middleware whether an `ANTHROPIC_API_KEY` exists. Only `.env.example` is committed, so out of the box every Claude-authored string falls back to `src/sim/names.ts`.
+**`universe: live`, but dormant in a clean checkout.** It is fully wired: `Simulation.attachLlm()` (`sim.ts:239`) → `App.tsx:31` → `SignsPanel`. But `enabled` starts `false` and is only set by `probe()` (`llm.ts:70`), which asks the dev-server middleware whether an `ANTHROPIC_API_KEY` exists (`llm.ts:71`). Only `.env.example` is committed, so out of the box every Claude-authored string falls back to `src/sim/names.ts`.
 
 This is neither dead code nor a stub. **Do not delete it** — the Signs panel imports it, and 472 lines of prompt design go with it.
 
@@ -23,7 +23,7 @@ This is neither dead code nor a stub. **Do not delete it** — the Signs panel i
 
 **The key never reaches the browser.** `vite.config.ts` proxies `/api/claude` to `api.anthropic.com` server-side and exposes only `/api/claude/status` as a boolean.
 
-**`budget` is counted in calls, and `inflight` dedupes by key**, so a burst of events cannot fire twenty namings of the same god. Two models: `claude-sonnet-5` for rich text, `claude-haiku-4-5-20251001` for fast text (`llm.ts:17`–`:18`).
+**`budget` is counted in calls, and `inflight` (`llm.ts:67`) dedupes by key**, so a burst of events cannot fire twenty namings of the same god. Two models: `claude-sonnet-5` for rich text, `claude-haiku-4-5-20251001` for fast text (`llm.ts:18`–`:19`).
 
 ## Shape
 
@@ -31,7 +31,7 @@ This is neither dead code nor a stub. **Do not delete it** — the Signs panel i
 - Private: `queue`, `running`, `inflight`, and per-kind cooldown anchors.
 - `probe()`, `budgetLeft`, `canSpend()` (enabled ∧ budget ∧ queue < 6), `ask(model, prompt, maxTokens)`.
 
-Citations: `src/sim/llm.ts:17`, `:20`, `:28`, `:54`, `:70`, `:82`, `:88`, `:103`, `:121`; wired at `src/sim/sim.ts:192`, `src/App.tsx:24`; proxy at `vite.config.ts:12`, `:39`
+Citations: `src/sim/llm.ts:18`, `:55`, `:67`, `:71`, `:90`, `:124`; wired at `src/sim/sim.ts:239`, `src/App.tsx:31`; proxy at `vite.config.ts:11`, `:39`
 
 ## Connected to
 

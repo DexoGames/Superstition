@@ -3,7 +3,7 @@ type: object
 cluster: belief
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -17,7 +17,7 @@ The deadline is what makes disconfirmation possible at all. Without it a `do` be
 
 `witnesses` sits on the expectation rather than the belief because it is a property of the occasion, not of the idea: a thing that worked while forty people watched convinces harder than the same thing done alone, and one belief accumulates both kinds of evidence over its life.
 
-**The asymmetry is in the resolution, not the type.** At `resolveExpectations` (`beliefs.ts:242`), a `prevent` belief whose deadline passes with nothing happening is *confirmed* — weakly, at 0.12; every other mode is disconfirmed. That single branch is why protective rites are the hardest superstitions to kill, and it is exactly the kind of thing a tidying pass deletes.
+**The asymmetry is in the resolution, not the type.** At `resolveExpectations` (`beliefs.ts:260`), a `prevent` belief whose deadline passes with nothing happening is *confirmed* — weakly, at 0.12; every other mode is disconfirmed. That single branch is why protective rites are the hardest superstitions to kill, and it is exactly the kind of thing a tidying pass deletes.
 
 ## Shape
 
@@ -35,8 +35,8 @@ Citations: `src/sim/types.ts:184`, `src/sim/beliefs.ts:242`
 
 ## If you change this
 
-- **Hits:** `resolveExpectations` (`beliefs.ts:242`) and through it `confirmBelief` / `disconfirmBelief` (`:149`, `:173`); `perceiveEvent` (`beliefs.ts:345`), which can satisfy one early; the partial-reinforcement and extinction checks in `test/mechanisms.ts`.
-- **Does not hit:** transmission. `adopt` (`beliefs.ts:534`) copies beliefs, never expectations — a borrowed idea starts with no stake of its own.
+- **Hits:** `resolveExpectations` (`beliefs.ts:260`) and through it `confirmBelief` / `disconfirmBelief` (`:167`, `:191`); `perceiveEvent` (`beliefs.ts:370`), which can satisfy one early; the partial-reinforcement and extinction checks in `test/mechanisms.ts`.
+- **Does not hit:** transmission. `adopt` (`beliefs.ts:834`) copies beliefs, never expectations — a borrowed idea starts with no stake of its own.
 
 ## Surfaces
 

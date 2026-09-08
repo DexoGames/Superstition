@@ -26,7 +26,7 @@ Built on ICM: folders carry sequencing, hierarchy carries context, files carry s
 
 ## Names that collide
 
-Product language and code disagree in nine places. This table is the whole answer — you do not need to open a card for it.
+Product language and code disagree in eleven places. This table is the whole answer — you do not need to open a card for it.
 
 | Said in the README / UI | Is in code |
 |---|---|
@@ -39,6 +39,8 @@ Product language and code disagree in nine places. This table is the whole answe
 | what a Vesk is *doing* this turn | `ActionKind` / `ActionDef` (`actions.ts`) |
 | an *act* that can be believed about | `ActivityId` / `ActivityDef` (`activities.ts`) |
 | an argument, gossip, a conversion, a mob | all one `Exchange` (`interaction.ts`) — regions of one function, named afterwards by `reading.ts` |
+| a suspicion, a half-formed idea | `Hunch` (`beliefs.ts`) — not a weak `Belief` |
+| the village moving | no such thing in code. `sim.village` is a derived mean; see `economy.ts:155` |
 
 ## The one rule
 

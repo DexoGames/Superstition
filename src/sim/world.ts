@@ -1,9 +1,31 @@
 import { clamp01, lerp, type Rng } from './rng';
+import { perDay } from './time';
 import { rainAt } from './weather';
 import type { Terrain, Tile, Vec, WeatherState } from './types';
 
-export const WORLD_W = 48;
-export const WORLD_H = 30;
+/** One tile in twenty is touched per tick, so a tile's turn comes round every SWEEP ticks. */
+const SWEEP = 20;
+/**
+ * A per-day rate, as the amount to apply on one visit of the sparse sweep.
+ *
+ * The subtlety that costs an afternoon: these rates are charged per *visit*, and
+ * a tile is visited once every SWEEP ticks, not every tick. Converting them as
+ * though they were per-tick makes them twenty times too strong - the ground
+ * dried out in hours, the food cap went to nothing, and every village starved in
+ * the middle of a green island.
+ */
+const visit = (perDayRate: number) => perDay(perDayRate) * SWEEP;
+
+/**
+ * The island, in tiles.
+ *
+ * Four times the area it was. Not for spectacle: at 48x30 a Vesk crossed a third
+ * of the world between meals, every seep was a short walk, and there was nowhere
+ * that was meaningfully *elsewhere* - so a village drifting away from ground it
+ * had come to fear had nowhere to drift to. At this size the far woods are far.
+ */
+export const WORLD_W = 96;
+export const WORLD_H = 60;
 
 export class World {
   readonly width = WORLD_W;
@@ -41,15 +63,17 @@ export class World {
   }
 
   private generate(rng: Rng): void {
-    const height = valueNoise(rng, WORLD_W, WORLD_H, 3);
-    const moisture = valueNoise(rng, WORLD_W, WORLD_H, 4);
+    // Octave counts scale with the map, so a bigger island gets more coastline
+    // and more local variation rather than the same shape stretched out.
+    const height = valueNoise(rng, WORLD_W, WORLD_H, 5);
+    const moisture = valueNoise(rng, WORLD_W, WORLD_H, 7);
 
     const heights = new Float32Array(WORLD_W * WORLD_H);
     for (let y = 0; y < WORLD_H; y++) {
       for (let x = 0; x < WORLD_W; x++) {
         const i = this.idx(x, y);
         // Push the edges down a little so the map reads as an island basin.
-        const edge = Math.min(x, y, WORLD_W - 1 - x, WORLD_H - 1 - y) / 8;
+        const edge = Math.min(x, y, WORLD_W - 1 - x, WORLD_H - 1 - y) / 16;
         heights[i] = clamp01(height[i] * 0.85 + Math.min(1, edge) * 0.3 - 0.08);
       }
     }
@@ -99,21 +123,21 @@ export class World {
    */
   private placeSeeps(rng: Rng): void {
     this.seeps = [];
-    const wanted = 5;
+    const wanted = 8;
     for (let attempt = 0; attempt < 800 && this.seeps.length < wanted; attempt++) {
       const x = rng.int(WORLD_W);
       const y = rng.int(WORLD_H);
       const tile = this.tiles[this.idx(x, y)];
       if (tile.terrain !== 'rock' && tile.terrain !== 'sand') continue;
       const p = { x: x + 0.5, y: y + 0.5 };
-      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 9)) continue;
+      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 16)) continue;
       tile.brack = 1;
       this.seeps.push(p);
     }
     // Some maps have little bare rock; put the rest wherever there is dry ground.
     for (let attempt = 0; attempt < 800 && this.seeps.length < wanted; attempt++) {
       const p = this.randomLand(rng);
-      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 10)) continue;
+      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 17)) continue;
       const tile = this.atPos(p);
       if (!tile) continue;
       tile.brack = 1;
@@ -148,31 +172,83 @@ export class World {
     return { x: WORLD_W / 2, y: WORLD_H / 2 };
   }
 
-  /** A sheltered, fertile spot to seed the village around. */
-  findSettlement(rng: Rng): Vec {
-    let best: Vec | null = null;
-    let bestScore = -Infinity;
-    for (let attempt = 0; attempt < 400; attempt++) {
-      const p = this.randomLand(rng);
-      const tile = this.atPos(p);
-      if (!tile) continue;
-      const nearWater = this.shores.length
-        ? -Math.min(...this.shores.map((s) => Math.abs(s.x - p.x) + Math.abs(s.y - p.y)))
-        : 0;
-      const score = tile.food * 6 + nearWater * 0.5 - Math.abs(tile.height - 0.5) * 4;
-      if (score > bestScore) {
-        bestScore = score;
-        best = p;
+  /**
+   * Somewhere a village could actually live.
+   *
+   * Three things, in order of how fatal getting them wrong is: water within a
+   * short walk, open ground to sow, trees within reach. Water is a *gate* rather
+   * than a term in the sum, because a scoring function that trades it off will
+   * happily put a village forty tiles from a river to get more grass, and that
+   * village dies of thirst in a fortnight standing in an excellent field.
+   *
+   * The gates relax in steps rather than falling through to anywhere at all. An
+   * earlier version dropped to "the first random land tile" when nothing passed,
+   * which on a wooded island meant the village was founded on a whim and died.
+   */
+  findSettlement(_rng: Rng): Vec {
+    const STANDARDS = [
+      { water: 4, grass: 20, wood: 8 },
+      { water: 6, grass: 16, wood: 6 },
+      { water: 8, grass: 14, wood: 4 },
+      { water: 11, grass: 8, wood: 2 },
+      { water: 16, grass: 4, wood: 0 },
+      { water: Infinity, grass: 0, wood: 0 },
+    ];
+
+    for (const need of STANDARDS) {
+      let best: Vec | null = null;
+      let bestScore = -Infinity;
+
+      // A deterministic stride over the whole island rather than random darts:
+      // it cannot miss a good site by luck, and it draws no randomness, so
+      // rejecting candidates does not shift every later roll in the run.
+      for (let y = 2; y < WORLD_H - 2; y += 2) {
+        for (let x = 2; x < WORLD_W - 2; x += 2) {
+          const tile = this.at(x, y);
+          if (!tile || tile.terrain === 'water' || tile.terrain === 'rock') continue;
+          const p = { x: x + 0.5, y: y + 0.5 };
+
+          const shore = this.nearestShore(p);
+          const toWater = shore ? Math.hypot(shore.x - p.x, shore.y - p.y) : Infinity;
+          if (toWater > need.water) continue;
+
+          let grass = 0;
+          let wood = 0;
+          for (let dy = -10; dy <= 10; dy += 2) {
+            for (let dx = -10; dx <= 10; dx += 2) {
+              const t = this.at(x + dx, y + dy);
+              if (!t) continue;
+              if (t.terrain === 'grass') grass += 1;
+              else if (t.terrain === 'forest') wood += 1;
+            }
+          }
+          if (grass < need.grass || wood < need.wood) continue;
+
+          const score =
+            Math.min(grass, 70) * 0.5 +
+            Math.min(wood, 20) * 0.7 +
+            tile.food * 5 -
+            toWater * 1.5 -
+            Math.abs(tile.height - 0.5) * 4;
+          if (score > bestScore) {
+            bestScore = score;
+            best = p;
+          }
+        }
       }
+      if (best) return best;
     }
-    return best ?? { x: WORLD_W / 2, y: WORLD_H / 2 };
+    return { x: WORLD_W / 2, y: WORLD_H / 2 };
   }
 
   /** Regrowth, drying and burn recovery. Called once per tick. */
   update(weather: WeatherState, temp: number, rng: Rng): void {
     // A sparse sweep: a twentieth of the map per tick is plenty and keeps the
-    // per-tick cost flat regardless of world size.
-    const sweep = Math.floor(this.tiles.length / 20);
+    // per-tick cost flat regardless of world size. Every tile is therefore
+    // touched once every SWEEP ticks, which is what the rates below are charged
+    // against - they are per *visit*, not per tick, and getting that wrong makes
+    // the ground dry out at a rate that has nothing to do with the weather.
+    const sweep = Math.floor(this.tiles.length / SWEEP);
     const start = rng.int(this.tiles.length);
     for (let n = 0; n < sweep; n++) {
       const tile = this.tiles[(start + n) % this.tiles.length];
@@ -185,13 +261,13 @@ export class World {
       // Rain adds water; the sun takes back a share of what is there. Making
       // evaporation proportional gives the ground a stable damp level instead of
       // a slow one-way slide into desert over a long run.
-      const dry = 0.008 + Math.max(0, temp) * 0.012;
-      tile.moisture = clamp01(tile.moisture + rain * 0.05 - tile.moisture * dry);
-      tile.scorch = Math.max(0, tile.scorch - 0.004);
+      const dry = visit(0.08 + Math.max(0, temp) * 0.12);
+      tile.moisture = clamp01(tile.moisture + rain * visit(0.5) - tile.moisture * dry);
+      tile.scorch = Math.max(0, tile.scorch - visit(0.04));
 
       if (tile.terrain === 'grass' || tile.terrain === 'forest') {
         const cap = clamp01(tile.moisture * 1.2 - tile.scorch);
-        const rate = 0.032 * tile.moisture * (1 - Math.abs(temp) * 0.4);
+        const rate = visit(0.45) * tile.moisture * (1 - Math.abs(temp) * 0.4);
         tile.food = clamp01(tile.food + (cap - tile.food) * Math.max(0, rate));
       }
     }

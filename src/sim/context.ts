@@ -1,14 +1,28 @@
 import { dist } from './rng';
+import { TICKS_PER_DAY } from './time';
 import { siteRadius } from './structures';
 import { rainAt } from './weather';
 import type { Agent, FacetId, Vec } from './types';
 import type { Simulation } from './sim';
 
-/** Ticks in a day. Two hundred is long enough to have a shape and short enough to see. */
-export const DAY = 200;
+/**
+ * Ticks in a day. Owned by time.ts now; re-exported here because half the
+ * simulation asks context.ts what time it is.
+ */
+export const DAY = TICKS_PER_DAY;
 
-export const REGION_COLS = 3;
-export const REGION_ROWS = 3;
+/**
+ * How finely the island is divided into places that can have a reputation.
+ *
+ * Three by three was a ninth of the world per region - on a map this size that
+ * is thirty tiles across, so "the north woods" covered ground a Vesk would take
+ * two days to walk over and deciding it was unlucky meant writing off a third of
+ * everywhere. At six by four a region is about a morning's walk: small enough
+ * that a place can earn a name for itself, and small enough that avoiding one is
+ * a decision a village can actually act on rather than a catastrophe.
+ */
+export const REGION_COLS = 6;
+export const REGION_ROWS = 4;
 export const REGION_COUNT = REGION_COLS * REGION_ROWS;
 
 /** Which ninth of the map a position falls in. */
@@ -27,8 +41,7 @@ export function regionCentre(sim: Simulation, region: number): Vec {
   };
 }
 
-const NS = ['north', '', 'south'];
-const EW = ['west', '', 'east'];
+const NS = ['north', 'upper', 'lower', 'south'];
 
 /**
  * Regions are named from their compass position and whatever terrain dominates
@@ -62,7 +75,11 @@ export function regionName(sim: Simulation, region: number): string {
     : dominant === 'sand' ? 'sands'
     : 'fields';
 
-  const dir = [NS[row], EW[col]].filter(Boolean).join('-');
+  // Named from where they are rather than from a grid reference, and kept
+  // short enough to say: "the lower east woods", "the north sands".
+  const ns = NS[Math.min(NS.length - 1, row)];
+  const ew = col === 0 ? 'west' : col === REGION_COLS - 1 ? 'east' : col < REGION_COLS / 2 ? '' : 'far';
+  const dir = [ns, ew].filter(Boolean).join(' ');
   const name = dir ? `the ${dir} ${feature}` : `the middle ${feature}`;
   sim.regionNames[region] = name;
   return name;

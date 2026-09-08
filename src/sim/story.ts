@@ -1,4 +1,5 @@
 import { nextId } from './rng';
+import { TICKS_PER_DAY, days } from './time';
 import { ACTIVITIES } from './activities';
 import { activitiesIn } from './terms';
 import { EVENTS, type Arc, type StoryRecord, type StoryKind } from './types';
@@ -21,7 +22,7 @@ import type { Simulation } from './sim';
 
 const LOG_LIMIT = 3000;
 /** Only look at the recent past, so the sifter's cost does not grow with the run. */
-const WINDOW = 6000;
+const WINDOW = days(30);
 
 export function record(sim: Simulation, kind: StoryKind, fields: Omit<StoryRecord, 'id' | 'tick' | 'kind'>): void {
   sim.story.push({ id: nextId('sr'), tick: sim.tick, kind, ...fields });
@@ -59,7 +60,7 @@ const PATTERNS: Pattern[] = [
             r.kind === 'death' &&
             r.actor === breaking.actor &&
             r.tick > breaking.tick &&
-            r.tick - breaking.tick < 700,
+            r.tick - breaking.tick < days(3.5),
         );
         if (!death) continue;
         out.push({
@@ -81,7 +82,7 @@ const PATTERNS: Pattern[] = [
   {
     kind: 'vindication',
     weight: 2.6,
-    find(_sim, log) {
+    find(sim, log) {
       const out: Candidate[] = [];
       for (const born of log.filter((r) => r.kind === 'belief_formed')) {
         if (!born.lineage) continue;
@@ -90,23 +91,41 @@ const PATTERNS: Pattern[] = [
         );
         if (spread.length < 3) continue;
         const last = spread[spread.length - 1];
-        // The closing varies with how far it got, so a run of these reads as a
-        // history rather than as the same sentence eight times.
+        const span = last.tick - born.tick;
+
+        /**
+         * Two independent facts about a spread, told as two sentences: how fast
+         * it went, and how far it got. Banding them separately is what stops a
+         * run of these reading as the same sentence eight times - four
+         * vindications in one era used to close with the identical clause,
+         * because a village of forty converts sixteen to twenty people whenever
+         * an idea takes at all, and one threshold at eight could not tell those
+         * apart. The bands are on *share of the living*, not on a raw count, so
+         * they keep meaning the same thing as the village grows.
+         */
+        const share = spread.length / Math.max(1, sim.living.length);
+        const perDay = spread.length / Math.max(1, span / TICKS_PER_DAY);
+        const pace =
+          perDay >= 4
+            ? `It went round the village in ${within(span)}.`
+            : perDay >= 1.2
+              ? `Over ${within(span)}, ${spread.length} others came round to it.`
+              : `It took ${within(span)} and ${spread.length} conversations, one at a time.`;
         const close =
-          spread.length >= 8
+          share >= 0.75
             ? 'By the end there was nobody left saying otherwise.'
-            : spread.length >= 5
-              ? 'It had stopped being one idea in one head.'
-              : 'Enough of them took it up that it outlived the argument.';
+            : share >= 0.45
+              ? 'More of them hold it now than do not.'
+              : share >= 0.2
+                ? 'It had stopped being one idea in one head.'
+                : 'Enough of them took it up that it outlived the argument.';
+
         out.push({
           tick: last.tick,
           participants: [born.actor!, ...spread.map((s) => s.subject!).filter(Boolean)],
           records: [born, ...spread],
           title: `What ${born.actorName} worked out`,
-          summary:
-            `${born.actorName} decided that ${born.detail} ` +
-            `Over ${within(last.tick - born.tick)}, ${spread.length} others came round to it. ` +
-            close,
+          summary: `${born.actorName} decided that ${born.detail} ${pace} ${close}`,
         });
       }
       return out;
@@ -125,7 +144,7 @@ const PATTERNS: Pattern[] = [
             (r.kind === 'schism' || r.kind === 'faith_lost') &&
             r.religionId === revelation.religionId &&
             r.tick > revelation.tick &&
-            r.tick - revelation.tick < 4000,
+            r.tick - revelation.tick < days(20),
         );
         if (!collapse) continue;
         out.push({
@@ -171,7 +190,7 @@ const PATTERNS: Pattern[] = [
         const born = log.find(
           (r) => r.kind === 'belief_formed' && r.lineage === lost.lineage && r.tick < lost.tick,
         );
-        if (!born || lost.tick - born.tick < 1200) continue;
+        if (!born || lost.tick - born.tick < days(6)) continue;
         out.push({
           tick: lost.tick,
           participants: [lost.actor!],
@@ -297,7 +316,7 @@ export function sift(sim: Simulation): void {
 
       // People involved, how long it took, and whether the player's hand was in it.
       const people = 1 + Math.log(1 + candidate.participants.length);
-      const span = 1 + Math.min(1, (candidate.records.length ? spanOf(candidate.records) : 0) / 3000);
+      const span = 1 + Math.min(1, (candidate.records.length ? spanOf(candidate.records) : 0) / days(15));
       const divine = candidate.records.some((r) => r.divine) ? 1.35 : 1;
       // A saga made of eight consecutive vindications is a list, not a history.
       const recent = sim.saga.slice(-6).filter((a) => a.pattern === pattern.kind).length;
@@ -333,7 +352,7 @@ function spanOf(records: StoryRecord[]): number {
 
 /** Ticks as the villagers would reckon them: days and seasons, not numbers. */
 function within(ticks: number): string {
-  const days = Math.max(1, Math.round(ticks / 200));
+  const days = Math.max(1, Math.round(ticks / TICKS_PER_DAY));
   if (days < 2) return 'a day';
   if (days < 12) return `${days} days`;
   const seasons = Math.round(days / 3);

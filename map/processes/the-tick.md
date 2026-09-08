@@ -26,12 +26,12 @@ Takes the `Simulation` as it stands. Advances the sky, then the ground, then eve
 ## Steps
 
 1. `tick += 1`; regenerate favour; decay screen shake — `sim.ts:221`–`:223`.
-2. Set `superstitionRate` from crisis state: ×1.6 while `inCrisis` — `sim.ts:227`.
-3. `stepWeather` then `world.update` — `sim.ts:229`–`:230`.
-4. `rollNaturalEvent`, and `emit` it if one rolled — `sim.ts:232`–`:235`.
+2. Set `superstitionRate` from crisis state: ×1.6 while `inCrisis` — `sim.ts:357`.
+3. `stepWeather` then `world.update` — `sim.ts:257`–`:230`.
+4. `rollNaturalEvent`, and `emit` it if one rolled — `sim.ts:481`–`:235`.
 5. **Per living agent** — `sim.ts:237`–`:256`: `updateAgent` → `structureEffects` → `resolveExpectations` → `decayBeliefs` (recording anything lost that was really held: `hits ≥ 2` and at least 800 ticks old) → `maybeZeal` → `maybeCompound` → `maybeWard` → `coolOff` → death check.
-6. `encounterPass()`, then `pressurePass()`, then `updateRites` — `sim.ts:258`–`:260`.
-7. Cadenced: `updateFaiths` %40, `updateStructures` %120, `updateEconomy` every tick, `sample` %25, `maybeBirth` ×2 %170, `sift` %300, `updateGame` every tick, `readHardship` %50 — `sim.ts:262`–`:271`.
+6. `encounterPass()`, then `pressurePass()`, then `updateRites` — `sim.ts:291`–`:260`.
+7. Cadenced: `updateFaiths` %40, `updateStructures` %120, `updateEconomy` every tick, `sample` %25, `maybeBirth` ×2 %170, `sift` %300, `updateGame` every tick, `readHardship` %50 — `sim.ts:330`–`:271`.
 8. Cull the fading render collections — `sim.ts:273`–`:277`.
 
 ## If you change this

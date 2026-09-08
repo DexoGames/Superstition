@@ -3,7 +3,7 @@ type: object
 cluster: world
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -19,7 +19,7 @@ Everything built on the map, in one type: the four that belief raises (`cairn`, 
 
 **`stock` is load-bearing for houses and caused a silent, fatal bug.** Shelter scales with `stock / HOUSE_WOOD`, not with a boolean. Before that, decay pushed `stock` below the `isFinished` threshold, `warmthAt` returned 0, and villages froze to death with timber stacked outside their own houses — a total failure that looked like a balance problem. Freezing Vesk now also refuel dead fires.
 
-**`kind: 'forbidden'` is closed ground**, and it is only respected because dread is weighed against need — see `isForbidden` (`structures.ts:312`) and `dreadOf` (`beliefs.ts:709`). A mild worry loses to thirst; a deep conviction does not. Nothing here hardcodes the outcome.
+**`kind: 'forbidden'` is closed ground**, and it is only respected because dread is weighed against need — see `isForbidden` (`structures.ts:316`) and `dreadOf` (`beliefs.ts:991`). A mild worry loses to thirst; a deep conviction does not. Nothing here hardcodes the outcome.
 
 ## Shape
 
@@ -28,7 +28,7 @@ Everything built on the map, in one type: the four that belief raises (`cairn`, 
 - Economic kinds: `stock` — wood invested for houses and fires, ripeness for fields.
 - `origin: { tick, account, founders } | null`.
 
-Citations: `src/sim/types.ts:357`, `:364`, `:372`, `:378`, `:380`; `src/sim/economy.ts:15` (`HOUSE_WOOD`), `:49` (`isFinished`), `:218` (`warmthAt`); `src/sim/structures.ts:281` (`buildSite`), `:312` (`isForbidden`)
+Citations: `src/sim/types.ts:357`, `:364`, `:372`, `:378`, `:380`; `src/sim/economy.ts:15` (`HOUSE_WOOD`), `:49` (`isFinished`), `economy.ts:318` (`warmthAt`); `src/sim/structures.ts:285` (`buildSite`), `:312` (`isForbidden`)
 
 ## Connected to
 
@@ -39,7 +39,7 @@ Citations: `src/sim/types.ts:357`, `:364`, `:372`, `:378`, `:380`; `src/sim/econ
 
 ## If you change this
 
-- **Hits:** `updateStructures` (`structures.ts:55`) — decay and collapse; `updateEconomy` (`economy.ts:132`) — building and harvest; `siteRadius` (`structures.ts:50`) and `isForbidden` (`:312`); `warmthAt` / `shelterFor` (`economy.ts:218`, `:234`); all seven draw paths in `WorldCanvas.tsx`; `PantheonPanel` for meaning and origin. **Builder presence:** houses must start as frames sited near an actual Vesk (`sitePlot`, `economy.ts:61`) — an earlier economy conjured finished buildings at the map centre with nobody nearby.
+- **Hits:** `updateStructures` (`structures.ts:59`) — decay and collapse; `updateEconomy` (`economy.ts:198`) — building and harvest; `siteRadius` (`structures.ts:54`) and `isForbidden` (`:312`); `warmthAt` / `shelterFor` (`economy.ts:334`, `:234`); all seven draw paths in `WorldCanvas.tsx`; `PantheonPanel` for meaning and origin. **Builder presence:** houses must start as frames sited near an actual Vesk (`sitePlot`, `economy.ts:62`) — an earlier economy conjured finished buildings at the map centre with nobody nearby.
 - **Does not hit:** [Weather](weather.md). Nothing built changes the sky. A ward does not reduce lightning; it changes who stands where and what they believe about it, which is the point.
 
 ## Surfaces

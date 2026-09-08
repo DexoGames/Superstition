@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { TICKS_PER_DAY, TICKS_PER_YEAR } from '../sim/time';
 import type { Simulation } from '../sim/sim';
 import type { ChronicleKind } from '../sim/types';
 
@@ -54,9 +55,9 @@ export function Chronicle({ sim }: { sim: Simulation }) {
   );
 }
 
-/** Ticks read as years and days: a year is 2400 ticks, a day 200. */
+/** Ticks read as years and days. Both come from time.ts, never from a literal. */
 export function formatTick(tick: number): string {
-  const year = Math.floor(tick / 2400) + 1;
-  const day = Math.floor((tick % 2400) / 200) + 1;
+  const year = Math.floor(tick / TICKS_PER_YEAR) + 1;
+  const day = Math.floor((tick % TICKS_PER_YEAR) / TICKS_PER_DAY) + 1;
   return `${year}·${String(day).padStart(2, '0')}`;
 }

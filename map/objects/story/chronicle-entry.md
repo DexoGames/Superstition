@@ -3,7 +3,7 @@ type: object
 cluster: story
 universe: live
 status: verified
-verified: 2026-09-08 · main @ 2013f9b + working tree
+verified: 2026-09-08 · main @ c838852 + working tree
 entity: src/sim/types.ts
 ---
 
@@ -35,7 +35,7 @@ Citations: `src/sim/types.ts:383`, `:386`; written at `src/sim/sim.ts:892`
 
 ## If you change this
 
-- **Hits:** `Simulation.note` (`sim.ts:892`) — the sole writer; `Chronicle.tsx` and `formatTick` (`Chronicle.tsx:58`), which is reused by `CovenantPanel` and `PantheonPanel` for every timestamp in the UI.
+- **Hits:** `Simulation.note` (`sim.ts:1118`) — the sole writer; `Chronicle.tsx` and `formatTick` (`Chronicle.tsx:59`), which is reused by `CovenantPanel` and `PantheonPanel` for every timestamp in the UI.
 - **Does not hit:** [Arc](arc.md) or the sifter. Sifting never reads the chronicle. Also does not hit the simulation — deleting the whole chronicle would change no behaviour.
 
 ## Surfaces

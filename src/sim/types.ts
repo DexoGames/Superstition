@@ -181,6 +181,37 @@ export interface Belief {
   revealed?: boolean;
 }
 
+/**
+ * A suspicion that has not become a belief yet.
+ *
+ * The single most important change to how these people think. Attribution used
+ * to be a lottery: an event happened, every reading of the last few minutes was
+ * weighted, one was drawn, and a fully-formed conviction appeared. That made the
+ * *content* of belief random and the *process* identical every time - which is
+ * why villages felt simultaneously arbitrary and samey, and why a drought that
+ * ruined the same field five times produced five unrelated guesses instead of
+ * one hardening certainty about that field.
+ *
+ * Now every reading of every event adds a little weight to a hunch, hunches
+ * decay if nothing repeats them, and a belief crystallises only when one has
+ * accumulated enough. Coincidence fades. Repetition convinces. The thing you end
+ * up believing is the thing that actually kept happening, which is both what
+ * really goes on in a head and far less random than a die.
+ */
+export interface Hunch {
+  /** Canonical term key, so the same idea accumulates in one place. */
+  key: string;
+  subject: Term;
+  outcome: EventKind;
+  mode: 'do' | 'avoid' | 'prevent';
+  /** Accumulated evidence, decaying. Crossing the threshold makes it a belief. */
+  weight: number;
+  /** How many separate occasions have fed it. */
+  noticed: number;
+  firstTick: number;
+  lastTick: number;
+}
+
 export interface Expectation {
   beliefId: string;
   outcome: EventKind;
@@ -359,9 +390,33 @@ export interface Agent {
   target: Vec | null;
   /** Stick with the current task until this tick. Without it they dither and starve. */
   commitUntil: number;
+  /**
+   * When they started what they are doing now. The beat of an action is measured
+   * from here, so work has a steady visible cadence instead of a random flicker.
+   */
+  actionSince: number;
   facing: number;
+  /**
+   * Distance walked, accumulated. The renderer drives the walk cycle from this
+   * rather than from the clock, so legs move in proportion to actual ground
+   * covered - a Vesk under a load of timber takes visibly shorter, slower steps
+   * than one running from something, instead of everybody skating along at the
+   * same cadence.
+   */
+  stride: number;
+  /** Smoothed heading, so they turn rather than snapping round. */
+  heading: number;
   log: ActionRecord[];
   beliefs: Belief[];
+  /** Things half-noticed, not yet believed. See Hunch. */
+  hunches: Hunch[];
+  /**
+   * A specific thing they are frightened of right now, after something bad
+   * happened close to them. While this is set they behave differently - they
+   * reach for unusual acts, frequently - and if the feared thing does not come
+   * back, whatever they were doing gets the credit.
+   */
+  dread: { outcome: EventKind; until: number; since: number } | null;
   expectations: Expectation[];
   deityIds: string[];
   religionId: string | null;
@@ -377,6 +432,19 @@ export interface Agent {
     activities: Partial<Record<ActivityId, number>>;
     facets: Partial<Record<FacetId, number>>;
     regions: number[];
+    /**
+     * How much harm this person has seen in each place.
+     *
+     * Novelty alone cannot give a place a bad name, and that is a real hole. It
+     * is right that a lifetime of chopping wood makes chopping wood an
+     * implausible cause - but applied to *ground* it says the valley you have
+     * lived in all your life is the last place on earth you would blame, no
+     * matter how many times it has flooded. People do not work that way, and
+     * neither should they. So a place can be suspected two ways: because you
+     * hardly know it, or because you know it far too well and it keeps doing
+     * this to you.
+     */
+    harm: number[];
     /**
      * How often they have done a particular thing in a particular circumstance,
      * keyed "activity|facet". This is what makes chopping wood *at night*
@@ -521,7 +589,8 @@ export type StoryKind =
   | 'belief_formed' | 'belief_lost' | 'conversion' | 'transgression'
   | 'death' | 'birth' | 'revelation' | 'schism' | 'faith_founded'
   | 'faith_lost' | 'rite' | 'structure' | 'decoy_struck'
-  | 'veneration' | 'apotheosis' | 'quarrel' | 'mob' | 'straying' | 'commandment';
+  | 'veneration' | 'apotheosis' | 'quarrel' | 'mob' | 'straying' | 'commandment'
+  | 'migration';
 
 export interface StoryRecord {
   id: string;

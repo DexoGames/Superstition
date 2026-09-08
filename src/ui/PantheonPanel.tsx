@@ -3,6 +3,7 @@ import { structureDescription, structureLabel } from '../sim/structures';
 import type { Simulation } from '../sim/sim';
 import { EVENTS } from '../sim/types';
 import { formatTick } from './Chronicle';
+import { TICKS_PER_DAY } from '../sim/time';
 import { Sigil } from './Sigil';
 
 /** The village builds houses and fields; belief builds these. */
@@ -10,7 +11,7 @@ const SACRED = ['cairn', 'ward', 'decoy', 'forbidden'];
 
 /** Ticks as the Vesk would reckon them: days and seasons, never numbers. */
 function describeAge(ticks: number): string {
-  const days = Math.max(1, Math.round(ticks / 200));
+  const days = Math.max(1, Math.round(ticks / TICKS_PER_DAY));
   if (days < 2) return 'a day';
   if (days < 14) return `${days} days`;
   const seasons = Math.round(days / 3);

@@ -19,44 +19,44 @@ Takes two living Vesk within `REACH` and everyone close enough to be part of it.
 
 ## Why this shape
 
-**There is no such thing as a kind of encounter.** `resolve` (`interaction.ts:262`) contains no branch. It is arithmetic over four derived quantities — `push`, `give`, `accord`, `friction` — and every output is a product of those and the raw field. Which of the five old behaviours a meeting resembles is decided by where its inputs land, not by an eligibility check run beforehand.
+**There is no such thing as a kind of encounter.** `resolve` (`interaction.ts:273`) contains no branch. It is arithmetic over four derived quantities — `push`, `give`, `accord`, `friction` — and every output is a product of those and the raw field. Which of the five old behaviours a meeting resembles is decided by where its inputs land, not by an eligibility check run beforehand.
 
-**Both directions, every time.** `meet` (`interaction.ts:408`) calls `fieldOf` twice and `resolve` twice. The winner of an argument is `advantage = xf.concession - xr.concession` and nothing had to pick one. This also produced a behaviour the old code could not express at all: a lopsided field yields large `concession` **and** `transmission` in the same direction — the loser of an argument taking on what beat them.
+**Both directions, every time.** `meet` (`interaction.ts:426`) calls `fieldOf` twice and `resolve` twice. The winner of an argument is `advantage = xf.concession - xr.concession` and nothing had to pick one. This also produced a behaviour the old code could not express at all: a lopsided field yields large `concession` **and** `transmission` in the same direction — the loser of an argument taking on what beat them.
 
-**A broken rule and a doctrinal contradiction are the same quantity.** `witnessedViolation` (`interaction.ts:246`) reads what the other has done in the last 40 ticks against what this one holds forbidden, and it feeds the same `contradiction` field. The asymmetry — nothing of theirs to knock down, because they made no claim — is carried as `against === null`, which is data, not a code path.
+**A broken rule and a doctrinal contradiction are the same quantity.** `witnessedViolation` (`interaction.ts:239`) reads what the other has done in the last 40 ticks against what this one holds forbidden, and it feeds the same `contradiction` field. The asymmetry — nothing of theirs to knock down, because they made no claim — is carried as `against === null`, which is data, not a code path.
 
-**Naming happens afterwards and cannot feed back.** `readMeeting` (`reading.ts:49`) is called by `Simulation.resolveMeeting` (`sim.ts:752`) *after* `applyEffects`. Its labels are a taxonomy of regions, not of behaviours; two encounters either side of one of its lines came out of the same arithmetic. Same discipline as `story.ts`, same reason.
+**Naming happens afterwards and cannot feed back.** `readMeeting` (`reading.ts:49`) is called by `Simulation.resolveMeeting` (`sim.ts:820`) *after* `applyEffects`. Its labels are a taxonomy of regions, not of behaviours; two encounters either side of one of its lines came out of the same arithmetic. Same discipline as `story.ts`, same reason.
 
-**Violence has no gate.** This is the deliberate trade, and it is the thing to watch. The three simultaneous conditions (crisis, ≥3 grudges over 0.65, cooldown plus minimum village size) are now continuous terms — `duress`, `ambient`, `expendable`, `sated`. Each meeting's `coercion` is summed into `Agent.pressure`, decayed 0.976 per tick (`agent.ts:134`), and `reckoning` (`interaction.ts:511`) applies `pressure^9 × 4.5e-4`. **Rarity is a property of the curve, not of a rule.** If you retune `resolve`, the killing-frequency checks in `test/mechanisms.ts` are the only thing standing between you and a village that eats itself every season.
+**Violence has no gate.** This is the deliberate trade, and it is the thing to watch. The three simultaneous conditions (crisis, ≥3 grudges over 0.65, cooldown plus minimum village size) are now continuous terms — `duress`, `ambient`, `expendable`, `sated`. Each meeting's `coercion` is summed into `Agent.pressure`, decayed 0.976 per tick (`agent.ts:119`), and `reckoning` (`interaction.ts:537`) applies `pressure^9 × 4.5e-4`. **Rarity is a property of the curve, not of a rule.** If you retune `resolve`, the killing-frequency checks in `test/mechanisms.ts` are the only thing standing between you and a village that eats itself every season.
 
 **Avoidance is physical.** `avoids()` no longer filters who may speak to whom. A grudge over 0.6 pushes two Vesk apart on the ground (`agent.ts:227`), so a feud partitions the village spatially and the halves stop hearing each other because they are not in the same place.
 
 ## Steps
 
-1. `encounterPass` (`sim.ts:704`) — every living pair within `REACH` (4) whose `lastConverse` is `COOLDOWN` (10) ticks old; nearest eligible partner, one meeting per Vesk per tick.
-2. `witnesses` (`sim.ts:735`) — everyone within `WITNESS_REACH` (6) of either.
-3. `fieldOf` × 2 (`interaction.ts:87`) — contradiction, overlap, offer, novelty, grudge, ambient, audience, backing, regard, duress, expendable, sated.
-4. `resolve` × 2 (`interaction.ts:262`) — pure, total, branch-free.
-5. `exchangeEffects` × 2 (`interaction.ts:347`) — the only randomness in the path.
+1. `encounterPass` (`sim.ts:772`) — every living pair within `REACH` (4) whose `lastConverse` is `COOLDOWN` (10) ticks old; nearest eligible partner, one meeting per Vesk per tick.
+2. `witnesses` (`sim.ts:802`) — everyone within `WITNESS_REACH` (6) of either.
+3. `fieldOf` × 2 (`interaction.ts:88`) — contradiction, overlap, offer, novelty, grudge, ambient, audience, backing, regard, duress, expendable, sated.
+4. `resolve` × 2 (`interaction.ts:273`) — pure, total, branch-free.
+5. `exchangeEffects` × 2 (`interaction.ts:365`) — the only randomness in the path.
 6. `applyEffects` (`effects.ts:106`) — the only writing.
 7. `readMeeting` (`reading.ts:49`) — a name, a chronicle line, a link colour. Nothing reads it back.
-8. `pressurePass` (`sim.ts:816`) → `reckoning` (`interaction.ts:511`) — the far tail.
+8. `pressurePass` (`sim.ts:884`) → `reckoning` (`interaction.ts:537`) — the far tail.
 
-Separately, and reading a *different output of the same function*: `drawnIn` (`interaction.ts:448`), called from `perform` (`agent.ts:279`), decides who falls in with an act. This was `joinIn`.
+Separately, and reading a *different output of the same function*: `drawnIn` (`interaction.ts:466`), called from `perform` (`agent.ts:348`), decides who falls in with an act. This was `joinIn`.
 
 ## If you change this
 
 - **Hits:** transmission volume, and therefore congregation formation, `updateStructures` (a prohibition reaching three holders closes ground), and survival — a village that closes too much of its own map starves. **Judge on 8–16 seeds.** Two coefficients have already been found by measurement rather than taste, and both failed in the same way — too much shared experience, too many prohibitions, a map the Vesk could not walk on:
   - `hardening` gave a flat bonus for having spoken at all. Every belief drifted to ~0.76 confidence unaided and every village died. It is now multiplied by `backing × audience`: social proof needs a society present.
   - `entrainment` at 1.2 formed crowds constantly. Mean harvests over eight seeds: 108 at 1.0, 77 at 1.2. Crowds are not free — every joiner gets an `ActionRecord`.
-- **Does not hit:** [attribution](attribution.md). Nothing here forms a belief from an event; ideas only move between heads. `adopt` (`beliefs.ts:534`) still owns the copying and the structural drift.
+- **Does not hit:** [attribution](attribution.md). Nothing here forms a belief from an event; ideas only move between heads. `adopt` (`beliefs.ts:834`) still owns the copying and the structural drift.
 
 ## Surfaces
 
 | Surface | Role |
 |---|---|
 | `src/ui/AgentInspector.tsx` | reads — the last encounter's field vector and where it landed |
-| `src/ui/Staging.ts` | reads — pressure rings, converging figures |
+| `src/ui/gl/GlWorld.ts` | draws — pressure rings (`:372`), converging figures, link heat |
 | `src/ui/WorldCanvas.tsx` | reads — link weight is `Link.heat`, not link kind |
 | `src/sim/pulse.ts` | reads — "a crowd is tightening around X" |
 

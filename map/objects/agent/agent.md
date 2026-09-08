@@ -39,13 +39,13 @@ Citations: `src/sim/types.ts:244`, `:260` (`commitUntil`), `:418` (`pressure`), 
 ## Connected to
 
 - **owns:** [Belief](../belief/belief.md), [Expectation](../belief/expectation.md), [ActionRecord](../belief/action-record.md), [Experience](../belief/experience.md) — all by value, all dying with the agent.
-- **owned-by:** `Simulation.agents` (`sim.ts:80`); `Simulation.living` is the filtered view everything else uses.
+- **owned-by:** `Simulation.agents` (`sim.ts:111`); `Simulation.living` is the filtered view everything else uses.
 - **joins:** [Religion](../religion/religion.md) by `religionId`, [Deity](../religion/deity.md) by `deityIds`, [Structure](../world/structure.md) by `homeId`, other agents by `grudges` / `parentIds` / `descendantOf`.
-- **looks-like-but-is-not:** a `Deity` with `mortalId` set. That is a god who *used to be* an agent — euhemerisation (`religion.ts:194`) copies the name across; it does not keep a reference to a living Vesk.
+- **looks-like-but-is-not:** a `Deity` with `mortalId` set. That is a god who *used to be* an agent — euhemerisation (`religion.ts:216`) copies the name across; it does not keep a reference to a living Vesk.
 
 ## If you change this
 
-- **Hits:** `makeAgent` (`agent.ts:18`) — every new field needs a default here **and** in the stubs in `test/mechanisms.ts`, which have broken on exactly this four times; `updateAgent` (`agent.ts:105`); `Simulation.kill` / `maybeBirth`; `drawFigure` / `drawHeads` (`src/ui/WorldCanvas.tsx`) if it is a presentation field; `AgentInspector`. A field that the encounter field should read also needs a line in `fieldOf` (`interaction.ts:87`).
+- **Hits:** `makeAgent` (`agent.ts:41`) — every new field needs a default here **and** in the stubs in `test/mechanisms.ts`, which have broken on exactly this four times; `updateAgent` (`agent.ts:133`); `Simulation.kill` / `maybeBirth`; `drawFigure` / `drawHeads` (`src/ui/WorldCanvas.tsx`) if it is a presentation field; `AgentInspector`. A field that the encounter field should read also needs a line in `fieldOf` (`interaction.ts:88`).
 - **Does not hit:** [Weather](../world/weather.md) and [World](../world/world-and-tile.md). The sky and the ground do not read agents — the coupling is one-way, agents read the world.
 
 ## Surfaces

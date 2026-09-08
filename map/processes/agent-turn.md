@@ -19,35 +19,35 @@ Takes one living agent. Bodily upkeep, then score every action and take the best
 
 **An action is a value.** All three switches are gone; see [ActionDef](../objects/agent/action.md). `ACTIONS` is a mapped type over `ActionKind`, so the union and the table cannot drift apart.
 
-**One score, one scale.** `decide` (`actions.ts:696`) scores everything and takes the max. There is no separate urgency pass and no interrupt list: critical needs simply score above 8, and 8 is `PREEMPT`, the point at which a pull breaks a commitment. Straying scores 1000, because somebody short of salts is not choosing anything any more.
+**One score, one scale.** `decide` (`actions.ts:817`) scores everything and takes the max. There is no separate urgency pass and no interrupt list: critical needs simply score above 8, and 8 is `PREEMPT`, the point at which a pull breaks a commitment. Straying scores 1000, because somebody short of salts is not choosing anything any more.
 
-**Commitment is a correctness mechanism**, and its exact shape matters. `choose` (`agent.ts:185`) renews the commitment when the same action is still best but **does not re-target**, because arriving somewhere sets `target` to `null` and that null is what the action reads to start doing the thing. Re-targeting on arrival means nobody ever finishes drinking; that mistake cost four villages in eight before it was found.
+**Commitment is a correctness mechanism**, and its exact shape matters. `choose` (`agent.ts:223`) renews the commitment when the same action is still best but **does not re-target**, because arriving somewhere sets `target` to `null` and that null is what the action reads to start doing the thing. Re-targeting on arrival means nobody ever finishes drinking; that mistake cost four villages in eight before it was found.
 
-**Work is gated behind `spare` (`actions.ts:661`), not scored against needs.** It is a multiplier that collapses to zero as soon as any bodily need presses, so nobody chops wood while starving without anything having to forbid it.
+**Work is gated behind `spare` (`actions.ts:762`), not scored against needs.** It is a multiplier that collapses to zero as soon as any bodily need presses, so nobody chops wood while starving without anything having to forbid it.
 
-**The routine is a weighting, not a schedule.** `during` (`actions.ts:653`) tilts scores toward work in the morning, the fields at midday, the fire in the evening. A hungry Vesk still eats at midnight.
+**The routine is a weighting, not a schedule.** `during` (`actions.ts:754`) tilts scores toward work in the morning, the fields at midday, the fire in the evening. A hungry Vesk still eats at midnight.
 
-**Faith is weighed against need, and the outcome is not hardcoded.** `acceptable` / `goodTarget` (`actions.ts:108`, `:116`) put `dreadOf` on one side and need on the other. A mild worry loses to thirst; a deep conviction does not.
+**Faith is weighed against need, and the outcome is not hardcoded.** `acceptable` / `goodTarget` (`actions.ts:145`, `:116`) put `dreadOf` on one side and need on the other. A mild worry loses to thirst; a deep conviction does not.
 
-**Avoidance is physical.** `move` (`agent.ts:218`) adds a repulsion away from anyone this Vesk holds a grudge above 0.6 against. A feud partitions the village on the ground rather than filtering a listener list, which is why two theologies can stop meeting.
+**Avoidance is physical.** `move` (`agent.ts:270`) adds a repulsion away from anyone this Vesk holds a grudge above 0.6 against. A feud partitions the village on the ground rather than filtering a listener list, which is why two theologies can stop meeting.
 
-**`perform()` is the single funnel** (`agent.ts:279`). Every act — work, rite, idle gesture — passes through it, and it is the only place activity, facets, region and `near` are recorded together. It also calls `drawnIn` (`interaction.ts:448`) and writes a record for everyone who falls in.
+**`perform()` is the single funnel** (`agent.ts:279`). Every act — work, rite, idle gesture — passes through it, and it is the only place activity, facets, region and `near` are recorded together. It also calls `drawnIn` (`interaction.ts:466`) and writes a record for everyone who falls in.
 
 ## Steps
 
-1. Age, drain needs by `DRAIN`, apply warmth from shelter; vigour cost comes from `ACTIONS[action].vigour` — `agent.ts:105`.
-2. Decay `pressure` — `agent.ts:134`.
-3. Straying check: below `BRACK_BREAKING` they lose the thread and walk away — `agent.ts:143`.
-4. `situationOf` — everything the scores read, gathered once — `actions.ts:659`.
-5. `choose` → `decide` — score every action, take the best, respect or break the commitment — `agent.ts:185`.
-6. `move` — grudge repulsion, then candidate steps that refuse water and closed ground — `agent.ts:218`.
+1. Age, drain needs by `DRAIN`, apply warmth from shelter; vigour cost comes from `ACTIONS[action].vigour` — `agent.ts:139`.
+2. Decay `pressure` — `agent.ts:119`.
+3. Straying check: below `BRACK_BREAKING` they lose the thread and walk away — `agent.ts:181`.
+4. `situationOf` — everything the scores read, gathered once — `actions.ts:759`.
+5. `choose` → `decide` — score every action, take the best, respect or break the commitment — `agent.ts:224`.
+6. `move` — grudge repulsion, then candidate steps that refuse water and closed ground — `agent.ts:270`.
 7. `ACTIONS[action].effect(situation, arrived)` — returns effects; changes nothing.
-8. `applyEffects` — the one write — `agent.ts:171`.
-9. `gesture` and `transgress` — `agent.ts:339`, `:374`. Transgressing no longer dispatches anything: the act is performed in the open, and whoever holds that prohibition reads it off the field when they next come near (see [encounter](encounter.md)).
+8. `applyEffects` — the one write — `agent.ts:209`.
+9. `gesture` and `transgress` — `agent.ts:464`, `:374`. Transgressing no longer dispatches anything: the act is performed in the open, and whoever holds that prohibition reads it off the field when they next come near (see [encounter](encounter.md)).
 
 ## If you change this
 
-- **Hits:** survival across seeds (judge on 8–16, never one); the economy and taboo checks in `test/mechanisms.ts`; `WorldCanvas` poses, since `Agent.activity` is what `poseFor` (`Figure.ts:34`) reads. A new **activity** needs an entry in `ACTIVITIES` and a pose. A new **action** needs one value in `ACTIONS` and nothing else.
+- **Hits:** survival across seeds (judge on 8–16, never one); the economy and taboo checks in `test/mechanisms.ts`; `WorldCanvas` poses, since `Agent.activity` is what `poseFor` (`Figure.ts:51`) reads. A new **activity** needs an entry in `ACTIVITIES` and a pose. A new **action** needs one value in `ACTIONS` and nothing else.
 - **Does not hit:** [Deity](../objects/religion/deity.md) and [Religion](../objects/religion/religion.md) directly. An agent never founds a faith on its own turn — that happens in `updateFaiths` on its own cadence.
 
 ## Surfaces

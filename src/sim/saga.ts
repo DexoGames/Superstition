@@ -1,3 +1,4 @@
+import { TICKS_PER_DAY, days as inDays } from './time';
 import type { Simulation } from './sim';
 import type { Arc, StoryRecord } from './types';
 
@@ -100,7 +101,7 @@ export function culturalWeight(sim: Simulation, arc: Arc): number {
   // Very old episodes fade a little, but never to nothing - that is what makes
   // them a history rather than a news feed.
   const age = Math.max(0, sim.tick - arc.tick);
-  return weight * (0.55 + 0.45 / (1 + age / 24000));
+  return weight * (0.55 + 0.45 / (1 + age / inDays(120)));
 }
 
 // --------------------------------------------------------------------- threads
@@ -284,7 +285,7 @@ export function eras(sim: Simulation): Era[] {
   for (const hinge of hinges) {
     const last = bounds[bounds.length - 1];
     // Two turns inside a fortnight are one turn.
-    if (hinge.tick - last.at < 2600) continue;
+    if (hinge.tick - last.at < inDays(13)) continue;
     bounds.push({ at: hinge.tick, by: hinge });
   }
 
@@ -369,7 +370,7 @@ function eraOpening(
 
 /** Ticks as the Vesk would reckon them: days and seasons, never numbers. */
 export function within(ticks: number): string {
-  const days = Math.max(1, Math.round(ticks / 200));
+  const days = Math.max(1, Math.round(ticks / TICKS_PER_DAY));
   if (days < 2) return 'a day';
   if (days < 12) return `${days} days`;
   const seasons = Math.round(days / 3);
