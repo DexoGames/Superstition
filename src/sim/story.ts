@@ -1,5 +1,6 @@
 import { nextId } from './rng';
-import { PRACTICES } from './practices';
+import { ACTIVITIES } from './activities';
+import { activitiesIn } from './terms';
 import { EVENTS, type Arc, type StoryRecord, type StoryKind } from './types';
 import type { Simulation } from './sim';
 
@@ -187,7 +188,7 @@ const PATTERNS: Pattern[] = [
           records: [],
           title: `${religion.name} keep going`,
           summary:
-            `${religion.name} have ${PRACTICES[belief.practice].phrase} ${religion.ritesPerformed} times now, ` +
+            `${religion.name} have ${ACTIVITIES[activitiesIn(belief.subject)[0] ?? 'kneel'].verb} ${religion.ritesPerformed} times now, ` +
             `expecting ${EVENTS[belief.outcome].label.toLowerCase()}. ` +
             `It has come ${belief.hits} times and not come ${belief.misses}. They have not stopped.`,
         });
@@ -210,6 +211,30 @@ const PATTERNS: Pattern[] = [
           title: r.title ?? 'A place is made',
           summary: r.detail,
         }));
+    },
+  },
+
+  // ------------------------------------------------------------------ feud
+  {
+    kind: 'feud',
+    weight: 3.6,
+    find(_sim, log) {
+      const out: Candidate[] = [];
+      for (const killing of log.filter((r) => r.kind === 'mob')) {
+        const before = log.filter(
+          (r) => r.kind === 'quarrel' && (r.actor === killing.actor || r.subject === killing.actor),
+        );
+        out.push({
+          tick: killing.tick,
+          participants: [killing.actor!],
+          records: [...before.slice(-3), killing],
+          title: killing.title ?? 'A killing',
+          summary: before.length
+            ? `${killing.actorName} had been arguing with them for ${within(killing.tick - before[0].tick)}. ${killing.detail}`
+            : killing.detail,
+        });
+      }
+      return out;
     },
   },
 

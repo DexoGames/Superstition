@@ -12,6 +12,7 @@ const SHAPE_LABEL: Record<Arc['pattern'], string> = {
   ground_closed: 'a place made',
   decoy_answered: 'it went to the figure',
   apotheosis: 'a name outlives its owner',
+  feud: 'a quarrel, and a killing',
 };
 
 /**

@@ -1,12 +1,12 @@
-import { PRACTICES, PRACTICE_IDS } from './practices';
-import { beliefText } from './beliefs';
+import { ACTIVITIES, ACTIVITY_IDS } from './activities';
+
 import {
   EVENTS,
   type Agent,
   type Belief,
   type Deity,
   type EventKind,
-  type PracticeId,
+  type ActivityId,
   type Religion,
   type Arc,
   type Structure,
@@ -273,10 +273,10 @@ JSON: {"name": string}`,
         MODEL_FAST,
         `${agent.name} is ${describeTraits(agent)}.
 Just now, ${EVENTS[event.kind].phrase}.
-Shortly before that, ${agent.name} ${PRACTICES[belief.practice].phrase}.
-${agent.name} has concluded: ${beliefText(belief, deity?.name ?? null)}
+Shortly before that, ${agent.name} ${ACTIVITIES[agent.activity].verb}.
+${agent.name} has concluded: ${this.sim.beliefLine(belief)}
 ${deity ? `They believe this was ${deity.name}, ${deity.epithets[0]}.` : 'They have not decided whether anything intended it.'}
-${agent.beliefs.length > 1 ? `They already hold: ${agent.beliefs.filter((b) => b.id !== belief.id).slice(0, 3).map((b) => beliefText(b, null)).join(' ')}` : ''}
+${agent.beliefs.length > 1 ? `They already hold: ${agent.beliefs.filter((b) => b.id !== belief.id).slice(0, 3).map((b) => this.sim.beliefLine(b)).join(' ')}` : ''}
 
 Write what ${agent.name} says about it, first person, one or two sentences. No quotation marks.
 They are working it out as they speak. Do not have them doubt themselves - the reasoning feels obvious to them.
@@ -317,7 +317,7 @@ JSON: {"testimony": string}`,
         MODEL_RICH,
         `${prophet.name} speaks for ${religion.name}, ${religion.adherents.length} people who worship ${deity?.name ?? 'something unnamed'}${deity ? `, ${deity.epithets[0]}` : ''}.
 ${prophet.name} is ${describeTraits(prophet)}.
-The rite they have just performed together: ${PRACTICES[exemplar.practice].phrase}, expecting ${EVENTS[exemplar.outcome].label.toLowerCase()}.
+The rite they have just performed together: ${this.sim.beliefLine(exemplar)}, expecting ${EVENTS[exemplar.outcome].label.toLowerCase()}.
 That expectation has been met ${exemplar.hits} times and disappointed ${exemplar.misses} times.
 What the village has lived through lately:
 ${recent.map((r) => `- ${r}`).join('\n') || '- nothing worth remembering'}
@@ -325,12 +325,12 @@ ${recent.map((r) => `- ${r}`).join('\n') || '- nothing worth remembering'}
 Write what ${prophet.name} says to them after the rite. Two or three sentences, spoken aloud, no quotation marks.
 If the rite has been failing, they must explain the failures without abandoning the rite - that is what a prophet is for.
 
-Then add one new rule to the faith. Pick a practice from this list: ${PRACTICE_IDS.join(', ')}.
+Then add one new rule to the faith. Pick an activity from this list: ${ACTIVITY_IDS.join(', ')}.
 Pick a consequence from this list: ${Object.keys(EVENTS).join(', ')}.
 Choose "do" if keeping the rule brings the consequence, or "avoid" if breaking the rule invites it.
 The rule must follow from what you had them say.
 
-JSON: {"sermon": string, "practice": string, "outcome": string, "mode": "do" | "avoid", "why": string}`,
+JSON: {"sermon": string, "activity": string, "outcome": string, "mode": "do" | "avoid", "why": string}`,
         700,
       );
       if (!out) return;
@@ -341,12 +341,12 @@ JSON: {"sermon": string, "practice": string, "outcome": string, "mode": "do" | "
         this.sim.note('voice', `${prophet.name} to ${religion.name}: "${sermon}"`);
       }
 
-      const practice = out.practice as PracticeId;
+      const activity = out.activity as ActivityId;
       const outcome = out.outcome as EventKind;
       const mode = out.mode === 'avoid' ? 'avoid' : 'do';
-      if (!PRACTICE_IDS.includes(practice) || !(outcome in EVENTS)) return;
+      if (!ACTIVITY_IDS.includes(activity) || !(outcome in EVENTS)) return;
 
-      this.sim.revealDoctrine(religion, prophet, practice, outcome, mode, str(out.why));
+      this.sim.revealDoctrine(religion, prophet, activity, outcome, mode, str(out.why));
     });
   }
 
@@ -426,6 +426,7 @@ const SHAPES: Record<Arc['pattern'], string> = {
   ground_closed: 'a place came to mean something',
   decoy_answered: 'the thing they feared went where they had arranged for it to go',
   apotheosis: 'somebody died and their name went on being used for something else',
+  feud: 'a quarrel about what something meant, which ended with somebody dead',
 };
 
 

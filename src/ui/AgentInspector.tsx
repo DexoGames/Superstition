@@ -1,10 +1,20 @@
 import { Fragment } from 'react';
 import { extinctionResistance } from '../sim/beliefs';
-import { PRACTICES } from '../sim/practices';
+import { ACTIVITIES } from '../sim/activities';
 import type { Simulation } from '../sim/sim';
 import type { Agent } from '../sim/types';
 
 const ACTION_LABEL: Record<string, string> = {
+  seek_brack: 'going to the seep',
+  stray: 'wandering off',
+  chop: 'cutting wood',
+  haul: 'carrying timber',
+  build: 'working on a house',
+  sow: 'sowing',
+  tend: 'in the fields',
+  harvest: 'bringing the crop in',
+  firewood: 'feeding the fire',
+  idle: 'at a loose end',
   forage: 'looking for food',
   drink: 'at the water',
   rest: 'resting',
@@ -12,7 +22,6 @@ const ACTION_LABEL: Record<string, string> = {
   socialise: 'talking to someone',
   pilgrimage: 'walking to the high place',
   rite: 'keeping the rite',
-  build: 'tending the cairn',
   flee: 'getting away from something',
 };
 
@@ -30,7 +39,7 @@ export function AgentInspector({ sim, agent }: { sim: Simulation; agent: Agent |
 
   const religion = agent.religionId ? sim.religions.get(agent.religionId) : null;
   const beliefs = [...agent.beliefs].sort((a, b) => b.confidence - a.confidence);
-  const habits = agent.habits.map((h) => PRACTICES[h].label).join(', ');
+  const habits = agent.habits.map((h) => ACTIVITIES[h].label).join(', ');
 
   return (
     <div className="panel">
@@ -54,6 +63,8 @@ export function AgentInspector({ sim, agent }: { sim: Simulation; agent: Agent |
             ['Warmth', agent.needs.warmth],
             ['Safety', agent.needs.safety],
             ['Company', agent.needs.social],
+            ['Brack', agent.needs.brack],
+            ['Vigour', agent.needs.vigour],
             ['Health', agent.health],
           ] as const
         ).map(([label, value]) => (
@@ -65,6 +76,12 @@ export function AgentInspector({ sim, agent }: { sim: Simulation; agent: Agent |
           </Fragment>
         ))}
       </div>
+
+      {agent.strayingSince !== null && (
+        <p className="note" style={{ color: 'var(--blood)' }}>
+          Short of brack. They have stopped answering and are walking away from the village.
+        </p>
+      )}
 
       <h4>Temperament</h4>
       <div className="traits">

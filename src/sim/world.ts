@@ -1,5 +1,6 @@
 import { clamp01, lerp, type Rng } from './rng';
-import type { Terrain, Tile, Vec } from './types';
+import { rainAt } from './weather';
+import type { Terrain, Tile, Vec, WeatherState } from './types';
 
 export const WORLD_W = 48;
 export const WORLD_H = 30;
@@ -10,6 +11,8 @@ export class World {
   tiles: Tile[];
   /** Cached list of shore tiles, so agents can find drinking spots cheaply. */
   shores: Vec[] = [];
+  /** The mineral seeps. Few, scattered, and necessary. */
+  seeps: Vec[] = [];
 
   constructor(rng: Rng) {
     this.tiles = new Array(WORLD_W * WORLD_H);
@@ -79,11 +82,43 @@ export class World {
           moisture: m,
           food: terrain === 'grass' ? 0.45 + m * 0.4 : terrain === 'forest' ? 0.6 + m * 0.35 : 0,
           scorch: 0,
+          timber: terrain === 'forest' ? 0.7 + m * 0.3 : 0,
+          brack: 0,
         };
       }
     }
 
     this.cacheShores();
+    this.placeSeeps(rng);
+  }
+
+  /**
+   * A handful of mineral seeps, spread out so that reaching one is a journey.
+   * These are the only places the Vesk can get their salts, which makes them the
+   * most visited ground on the map and the likeliest to acquire a meaning.
+   */
+  private placeSeeps(rng: Rng): void {
+    this.seeps = [];
+    const wanted = 5;
+    for (let attempt = 0; attempt < 800 && this.seeps.length < wanted; attempt++) {
+      const x = rng.int(WORLD_W);
+      const y = rng.int(WORLD_H);
+      const tile = this.tiles[this.idx(x, y)];
+      if (tile.terrain !== 'rock' && tile.terrain !== 'sand') continue;
+      const p = { x: x + 0.5, y: y + 0.5 };
+      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 9)) continue;
+      tile.brack = 1;
+      this.seeps.push(p);
+    }
+    // Some maps have little bare rock; put the rest wherever there is dry ground.
+    for (let attempt = 0; attempt < 800 && this.seeps.length < wanted; attempt++) {
+      const p = this.randomLand(rng);
+      if (this.seeps.some((s) => Math.hypot(s.x - p.x, s.y - p.y) < 10)) continue;
+      const tile = this.atPos(p);
+      if (!tile) continue;
+      tile.brack = 1;
+      this.seeps.push(p);
+    }
   }
 
   private cacheShores(): void {
@@ -134,7 +169,7 @@ export class World {
   }
 
   /** Regrowth, drying and burn recovery. Called once per tick. */
-  update(rain: number, temp: number, rng: Rng): void {
+  update(weather: WeatherState, temp: number, rng: Rng): void {
     // A sparse sweep: a twentieth of the map per tick is plenty and keeps the
     // per-tick cost flat regardless of world size.
     const sweep = Math.floor(this.tiles.length / 20);
@@ -143,7 +178,15 @@ export class World {
       const tile = this.tiles[(start + n) % this.tiles.length];
       if (tile.terrain === 'water') continue;
 
-      tile.moisture = clamp01(lerp(tile.moisture, rain, 0.02) - Math.max(0, temp) * 0.004);
+      // Watered by whatever is in the sky directly overhead.
+      const x = ((start + n) % this.tiles.length) % WORLD_W;
+      const y = Math.floor((((start + n) % this.tiles.length)) / WORLD_W);
+      const rain = rainAt(weather, { x: x + 0.5, y: y + 0.5 });
+      // Rain adds water; the sun takes back a share of what is there. Making
+      // evaporation proportional gives the ground a stable damp level instead of
+      // a slow one-way slide into desert over a long run.
+      const dry = 0.008 + Math.max(0, temp) * 0.012;
+      tile.moisture = clamp01(tile.moisture + rain * 0.05 - tile.moisture * dry);
       tile.scorch = Math.max(0, tile.scorch - 0.004);
 
       if (tile.terrain === 'grass' || tile.terrain === 'forest') {
@@ -194,6 +237,14 @@ export class World {
       }
     }
     return best;
+  }
+
+  /** A scattering of other places to drink, for somebody avoiding one. */
+  someShores(rng: Rng, count: number): Vec[] {
+    if (!this.shores.length) return [];
+    const out: Vec[] = [];
+    for (let i = 0; i < count; i++) out.push(this.shores[rng.int(this.shores.length)]);
+    return out;
   }
 
   nearestShore(from: Vec): Vec | null {

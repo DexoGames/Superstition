@@ -1,0 +1,241 @@
+import { ACTIVITIES, FACETS } from './activities';
+import type { ActionRecord, ActivityId, FacetId, Term } from './types';
+
+/**
+ * What a belief is about.
+ *
+ * A term is a little expression tree rather than a fixed record, so that
+ * anything can be associated with anything: an act, a circumstance, a place, a
+ * person, two acts together, two acts in order, either of two rites. Nothing
+ * here knows what combinations are "sensible" - the combinators simply compose,
+ * and which compositions survive is decided by whether the world keeps agreeing
+ * with them.
+ *
+ *   act(chant)                                  chanting
+ *   all[act(chop), facet(at_night)]             chopping wood at night
+ *   then[act(chant), act(kneel)]                chanting and then kneeling
+ *   with[act(chant), act(ochre)]                chanting, with your face painted
+ *   any[act(chant), act(hum)]                   either chanting or humming
+ */
+
+/** Kept shallow deliberately: a rule nobody can hold in their head is not a rule. */
+export const MAX_DEPTH = 3;
+export const MAX_LEAVES = 4;
+
+export interface TermContext {
+  regionName(region: number): string;
+  personName(id: string): string | null;
+}
+
+// ------------------------------------------------------------------ shape
+
+export function leaves(term: Term): Term[] {
+  switch (term.t) {
+    case 'all':
+    case 'with':
+    case 'then':
+    case 'any':
+      return term.terms.flatMap(leaves);
+    default:
+      return [term];
+  }
+}
+
+export function depth(term: Term): number {
+  switch (term.t) {
+    case 'all':
+    case 'with':
+    case 'then':
+    case 'any':
+      return 1 + Math.max(0, ...term.terms.map(depth));
+    default:
+      return 1;
+  }
+}
+
+/** A canonical string, so two spellings of the same idea compare equal. */
+export function termKey(term: Term): string {
+  switch (term.t) {
+    case 'act':
+      return `a:${term.activity}`;
+    case 'facet':
+      return `f:${term.facet}`;
+    case 'place':
+      return `p:${term.region}`;
+    case 'person':
+      return `w:${term.agentId}`;
+    case 'then':
+      // Order matters here and nowhere else.
+      return `then(${term.terms.map(termKey).join(',')})`;
+    default:
+      return `${term.t}(${term.terms.map(termKey).sort().join(',')})`;
+  }
+}
+
+export const sameTerm = (a: Term, b: Term) => termKey(a) === termKey(b);
+
+export function activitiesIn(term: Term): ActivityId[] {
+  return leaves(term).flatMap((l) => (l.t === 'act' ? [l.activity] : []));
+}
+
+export function facetsIn(term: Term): FacetId[] {
+  return leaves(term).flatMap((l) => (l.t === 'facet' ? [l.facet] : []));
+}
+
+export function regionsIn(term: Term): number[] {
+  return leaves(term).flatMap((l) => (l.t === 'place' ? [l.region] : []));
+}
+
+export function peopleIn(term: Term): string[] {
+  return leaves(term).flatMap((l) => (l.t === 'person' ? [l.agentId] : []));
+}
+
+/** Well-formed enough to be believed: not empty, not absurdly deep. */
+export function valid(term: Term): boolean {
+  const all = leaves(term);
+  return all.length > 0 && all.length <= MAX_LEAVES && depth(term) <= MAX_DEPTH;
+}
+
+// --------------------------------------------------------------- matching
+
+/** Is this leaf true of this single occasion? */
+function leafOn(term: Term, record: ActionRecord): boolean {
+  switch (term.t) {
+    case 'act':
+      return record.activity === term.activity;
+    case 'facet':
+      return record.facets.includes(term.facet);
+    case 'place':
+      return record.region === term.region;
+    case 'person':
+      return record.near.includes(term.agentId);
+    default:
+      return false;
+  }
+}
+
+/** True of one occasion - a leaf, or an `all` whose parts are all true of it. */
+export function onOccasion(term: Term, record: ActionRecord): boolean {
+  if (term.t === 'all') return term.terms.every((sub) => onOccasion(sub, record));
+  if (term.t === 'any') return term.terms.some((sub) => onOccasion(sub, record));
+  return leafOn(term, record);
+}
+
+/**
+ * Has this person done the thing, in the window of memory they are working from?
+ *
+ * `all` needs a single occasion. `with` and `then` range over the window, which
+ * is what lets a rite be two separate acts that belong together.
+ */
+export function satisfiedBy(term: Term, log: ActionRecord[]): boolean {
+  switch (term.t) {
+    case 'with':
+      return term.terms.every((sub) => satisfiedBy(sub, log));
+    case 'any':
+      return term.terms.some((sub) => satisfiedBy(sub, log));
+    case 'then': {
+      let from = 0;
+      for (const sub of term.terms) {
+        const at = log.findIndex((r, i) => i >= from && satisfiedBy(sub, [r]));
+        if (at < 0) return false;
+        from = at + 1;
+      }
+      return true;
+    }
+    default:
+      return log.some((record) => onOccasion(term, record));
+  }
+}
+
+/** The occasion that most recently satisfied this, for dating a belief's evidence. */
+export function lastSatisfying(term: Term, log: ActionRecord[]): ActionRecord | null {
+  for (let i = log.length - 1; i >= 0; i--) {
+    if (satisfiedBy(term, log.slice(0, i + 1))) return log[i];
+  }
+  return null;
+}
+
+// --------------------------------------------------------------- phrasing
+
+/** The term as a noun phrase: "chopping wood at night in the north woods". */
+export function phraseOf(term: Term, ctx: TermContext): string {
+  switch (term.t) {
+    case 'act':
+      return ACTIVITIES[term.activity].gerund;
+    case 'facet':
+      return `being ${FACETS[term.facet].phrase}`;
+    case 'place':
+      return `going about in ${ctx.regionName(term.region)}`;
+    case 'person': {
+      const name = ctx.personName(term.agentId);
+      return name ? `standing before ${name}` : 'standing before the one who is gone';
+    }
+    case 'all': {
+      // An act with its circumstances hung off it, which is how people say it.
+      const acts = term.terms.filter((t) => t.t === 'act');
+      const rest = term.terms.filter((t) => t.t !== 'act');
+      const head = acts.length ? acts.map((t) => phraseOf(t, ctx)).join(' and ') : null;
+      const tail = rest.map((t) => qualifier(t, ctx)).join(' ');
+      return head ? `${head}${tail ? ` ${tail}` : ''}` : tail || 'going about';
+    }
+    case 'with':
+      return joinPhrases(term.terms.map((t) => phraseOf(t, ctx)), 'and');
+    case 'then':
+      return term.terms.map((t) => phraseOf(t, ctx)).join(', and then ');
+    default:
+      return joinPhrases(term.terms.map((t) => phraseOf(t, ctx)), 'or');
+  }
+}
+
+/** The trailing form of a circumstance: "at night", "in the north woods". */
+function qualifier(term: Term, ctx: TermContext): string {
+  switch (term.t) {
+    case 'facet':
+      return FACETS[term.facet].phrase;
+    case 'place':
+      return `in ${ctx.regionName(term.region)}`;
+    case 'person': {
+      const name = ctx.personName(term.agentId);
+      return name ? `before ${name}` : 'before the one who is gone';
+    }
+    default:
+      return phraseOf(term, ctx);
+  }
+}
+
+function joinPhrases(parts: string[], word: string): string {
+  if (parts.length <= 1) return parts[0] ?? '';
+  return `${parts.slice(0, -1).join(', ')} ${word} ${parts[parts.length - 1]}`;
+}
+
+// ------------------------------------------------------------ composition
+
+/** Fold two ideas into one. This is how two rites become a single longer rite. */
+export function compose(a: Term, b: Term, kind: 'with' | 'then' | 'any' | 'all'): Term | null {
+  if (sameTerm(a, b)) return null;
+  const parts = [...flatten(a, kind), ...flatten(b, kind)];
+  const seen = new Set<string>();
+  const terms: Term[] = [];
+  for (const part of parts) {
+    const key = termKey(part);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    terms.push(part);
+  }
+  if (terms.length < 2) return null;
+  const composed: Term = { t: kind, terms };
+  return valid(composed) ? composed : null;
+}
+
+/** Keep trees flat where the combinator is associative, so they stay readable. */
+function flatten(term: Term, kind: string): Term[] {
+  return term.t === kind && 'terms' in term ? term.terms : [term];
+}
+
+/** Drop one leaf, for a retelling that loses a detail. */
+export function simplify(term: Term, dropIndex: number): Term | null {
+  if (!('terms' in term)) return null;
+  const kept = term.terms.filter((_, i) => i !== dropIndex % term.terms.length);
+  if (!kept.length) return null;
+  return kept.length === 1 ? kept[0] : { ...term, terms: kept };
+}

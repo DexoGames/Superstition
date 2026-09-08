@@ -6,29 +6,47 @@ import type { Rng } from './rng';
  * has to stand on its own - with no API key the pantheon still reads well.
  */
 
-const ONSETS = ['b', 'br', 'd', 'dr', 'f', 'g', 'h', 'k', 'kr', 'l', 'm', 'n', 'r', 's', 'sh', 't', 'th', 'v', 'y', 'z', 'ul', 'en', 'ar'];
-const NUCLEI = ['a', 'e', 'i', 'o', 'u', 'ae', 'ei', 'ou', 'ia', 'eo'];
-const CODAS = ['n', 'l', 'r', 's', 'm', 'th', 'sh', 'k', 'v', '', '', ''];
+const ONSET = ['b', 'br', 'd', 'dr', 'f', 'g', 'h', 'k', 'kr', 'l', 'm', 'n', 'p', 'r', 's', 'sh', 't', 'th', 'v', 'y', 'z'];
+const VOWEL = ['a', 'e', 'i', 'o', 'u'];
+const LONG = ['ae', 'ei', 'ou', 'ia', 'oa', 'ee'];
+const CODA = ['n', 'l', 'r', 's', 'm', 'th', 'sh', 'k', 'v', 'd'];
 
-function syllable(rng: Rng, final: boolean): string {
-  const onset = rng.pick(ONSETS);
-  const nucleus = rng.pick(NUCLEI);
-  const coda = final ? rng.pick(CODAS) : rng.chance(0.4) ? rng.pick(CODAS) : '';
-  return onset + nucleus + coda;
-}
+/**
+ * Names vary by *shape*, not only by letters, so that Vel, Osha, Tarn and Miri
+ * read as different kinds of name rather than as reshuffles of one another. A
+ * village you cannot tell apart is a village you cannot follow.
+ */
+const SHAPES: ((rng: Rng) => string)[] = [
+  (r) => r.pick(ONSET) + r.pick(VOWEL) + r.pick(CODA),                                  // Vel, Tarn
+  (r) => r.pick(ONSET) + r.pick(VOWEL),                                                 // Bo, Sha
+  (r) => r.pick(VOWEL) + r.pick(CODA) + r.pick(VOWEL),                                  // Osha, Ale
+  (r) => r.pick(ONSET) + r.pick(VOWEL) + r.pick(CODA) + r.pick(VOWEL),                  // Miri, Nera
+  (r) => r.pick(ONSET) + r.pick(LONG) + r.pick(CODA),                                   // Roan, Maed
+  (r) => r.pick(VOWEL) + r.pick(CODA) + r.pick(VOWEL) + r.pick(CODA),                   // Ashen, Odal
+  (r) => r.pick(ONSET) + r.pick(VOWEL) + r.pick(CODA) + r.pick(VOWEL) + r.pick(CODA),   // Tarnek, Belor
+];
 
-function word(rng: Rng, syllables: number): string {
-  let out = '';
-  for (let i = 0; i < syllables; i++) out += syllable(rng, i === syllables - 1);
-  return out.charAt(0).toUpperCase() + out.slice(1);
-}
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function personName(rng: Rng): string {
-  return word(rng, rng.chance(0.55) ? 2 : 3);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const name = rng.pick(SHAPES)(rng);
+    if (name.length >= 2 && name.length <= 7 && !/(.)/.test(name)) return cap(name);
+  }
+  return cap(rng.pick(ONSET) + rng.pick(VOWEL) + rng.pick(CODA));
 }
 
+/** Gods get an extra syllable and a stranger mouthfeel, so a god sounds like one. */
 export function deityName(rng: Rng): string {
-  return word(rng, rng.chance(0.5) ? 2 : 3);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const base = rng.pick(SHAPES)(rng);
+    const tail = rng.chance(0.55) ? rng.pick(VOWEL) + rng.pick(CODA) : rng.pick(LONG);
+    const name = base + tail;
+    // No trebled letters and no vowel pile-ups: a god should be pronounceable.
+    if (name.length > 10 || /(.)/.test(name) || /[aeiou]{3}/.test(name)) continue;
+    return cap(name);
+  }
+  return cap(rng.pick(ONSET) + rng.pick(VOWEL) + rng.pick(CODA) + rng.pick(VOWEL));
 }
 
 const EPITHETS: Partial<Record<EventKind, string[]>> = {

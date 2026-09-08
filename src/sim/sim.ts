@@ -1,13 +1,18 @@
 import { Rng, clamp01, dist, nextId, resetIds } from './rng';
+import { regionName as regionNameOf, regionAt, daylight, isNight } from './context';
+import { activitiesIn } from './terms';
+import { updateEconomy, makeStructure } from './economy';
 import { World } from './world';
 import { initialWeather, rollNaturalEvent, stepWeather } from './weather';
 import { FAVOUR_REGEN, MAX_FAVOUR, POWER_BY_ID, type PowerId } from './powers';
-import { PRACTICES } from './practices';
+import { ACTIVITIES } from './activities';
 import { makeAgent, updateAgent } from './agent';
 import { LlmLayer } from './llm';
 import {
   beliefClause,
   beliefText,
+  maybeFuse,
+  maybeProtective,
   converse,
   decayBeliefs,
   makeBelief,
@@ -17,6 +22,8 @@ import {
 } from './beliefs';
 import { ensureDeity, euhemerise, updateFaiths, updateRites } from './religion';
 import { record, sift } from './story';
+import { newGame, updateGame, type GameState, type Mode } from './game';
+import { argue, coolOff, quarrels, witnessTransgression, avoids } from './conflict';
 import {
   decoyStruck,
   structureDescription,
@@ -35,7 +42,7 @@ import {
   type GroupAct,
   type Link,
   type Mote,
-  type PracticeId,
+  type ActivityId,
   type Religion,
   type Structure,
   type SimParams,
@@ -99,6 +106,12 @@ export class Simulation {
   toldArcs = new Set<string>();
   stats: StatSample[] = [];
 
+  /** Where the village is. Houses, fields and fires cluster around it. */
+  village: Vec = { x: 0, y: 0 };
+  /** The communal pile. Wood becomes houses and fires; grain becomes dinner. */
+  store = { wood: 14, grain: 12 };
+  regionNames: (string | null)[] = new Array(9).fill(null);
+
   favour = 45;
   selectedId: string | null = null;
   riteFlash: { pos: Vec; until: number; colour: string } | null = null;
@@ -108,6 +121,8 @@ export class Simulation {
   causedByGod: Partial<Record<EventKind, number>> = {};
   causedByNature: Partial<Record<EventKind, number>> = {};
   powersUsed = 0;
+  /** Running totals, for the panels and for knowing the village works. */
+  harvests = 0;
 
   /**
    * A slow reading of how badly life is going, against an even slower baseline.
@@ -118,6 +133,11 @@ export class Simulation {
   hardshipBaseline = 0.2;
   crisisSince: number | null = null;
   recentDeaths = 0;
+  /** So a village cannot turn on somebody twice in a week. */
+  lastKilling = -9999;
+
+  /** The game layer, or an idle one in Observe mode. */
+  game: GameState = newGame('observe');
 
   llm: LlmLayer | null = null;
 
@@ -125,12 +145,13 @@ export class Simulation {
   private listeners = new Set<() => void>();
   private ctx: BeliefContext;
 
-  constructor(seed = Math.floor(Math.random() * 1e9)) {
+  constructor(seed = Math.floor(Math.random() * 1e9), mode: Mode = 'observe') {
     resetIds();
     this.seed = seed;
     this.rng = new Rng(seed);
     this.world = new World(this.rng);
     this.weather = initialWeather();
+    this.game = newGame(mode);
     this.ctx = this.makeContext();
     this.populate();
   }
@@ -139,12 +160,21 @@ export class Simulation {
 
   private populate(): void {
     const settlement = this.world.findSettlement(this.rng);
+    this.village = { ...settlement };
     for (let i = 0; i < START_POPULATION; i++) {
       const pos = this.scatterNear(settlement, 6);
       const agent = makeAgent(this.rng, this.world, pos);
       this.agents.push(agent);
       this.agentsById.set(agent.id, agent);
     }
+    // They start with one house, one fire and one field: enough to be a village
+    // rather than a crowd, and enough that there is work to watch from tick one.
+    const first = makeStructure(this, 'house', settlement, 99);
+    first.size = 1;
+    for (const agent of this.agents) agent.homeId = first.id;
+    makeStructure(this, 'fire', { x: settlement.x + 1.5, y: settlement.y + 1 }, 3);
+    makeStructure(this, 'field', { x: settlement.x - 3, y: settlement.y + 2 }, 0.3);
+
     this.note('life', `${START_POPULATION} people live here. They believe nothing in particular.`);
   }
 
@@ -176,8 +206,8 @@ export class Simulation {
     // new doctrine gets invented.
     this.params.superstitionRate = DEFAULT_PARAMS.superstitionRate * (this.inCrisis ? 1.6 : 1);
 
-    stepWeather(this.weather, this.rng);
-    this.world.update(this.weather.rain, this.weather.temp, this.rng);
+    stepWeather(this.weather, this.world, this.rng);
+    this.world.update(this.weather, this.weather.temp, this.rng);
 
     const natural = rollNaturalEvent(this.weather, this.world, this.rng, this.params.naturalEventRate);
     if (natural) {
@@ -201,6 +231,9 @@ export class Simulation {
         this.note('belief', `${agent.name} has stopped saying that ${this.beliefClause(lost)}.`);
       }
       this.maybeZeal(agent);
+      this.maybeCompound(agent);
+      this.maybeWard(agent);
+      coolOff(agent);
       if (agent.health <= 0) this.kill(agent);
     }
 
@@ -209,9 +242,16 @@ export class Simulation {
 
     if (this.tick % FAITH_INTERVAL === 0) updateFaiths(this);
     if (this.tick % 120 === 0) updateStructures(this);
+    updateEconomy(this);
     if (this.tick % STAT_INTERVAL === 0) this.sample();
-    if (this.tick % 260 === 0) this.maybeBirth();
+    // Two chances rather than one: the Vesk now have more ways to die, and a
+    // village that cannot replace its dead is a village on a timer.
+    if (this.tick % 170 === 0) {
+      this.maybeBirth();
+      this.maybeBirth();
+    }
     if (this.tick % 300 === 0) sift(this);
+    updateGame(this);
     if (this.tick % 50 === 0) this.readHardship();
 
     this.activeEvents = this.activeEvents.filter((e) => this.tick - e.born < EVENT_FADE);
@@ -280,6 +320,42 @@ export class Simulation {
     }
   }
 
+  /**
+   * Two rites a person keeps separately can settle into one longer rite. Nobody
+   * decides to do this; it is just easier to hold one rule than two.
+   */
+  private maybeCompound(agent: Agent): void {
+    if (!this.rng.chance(0.00035 * (0.4 + agent.traits.conformity))) return;
+    const fused = maybeFuse(this.ctx, agent);
+    if (!fused) return;
+    this.note('belief', `${agent.name} has started saying it is all one thing: ${this.beliefLine(fused)}`);
+    this.recordStory('belief_formed', {
+      actor: agent.id,
+      actorName: agent.name,
+      lineage: fused.lineage,
+      detail: `${this.beliefClause(fused)}.`,
+    });
+  }
+
+  /**
+   * A dreaded thing that has conspicuously *not* happened.
+   *
+   * Somebody frightened, who has lately been doing something unusual, may decide
+   * the one is holding off the other. This needs no evidence at all, which is why
+   * protective rites spread so easily and die so hard.
+   */
+  private maybeWard(agent: Agent): void {
+    if (agent.needs.safety > 0.75) return;
+    if (!this.rng.chance(0.00012 * (0.3 + agent.traits.anxiety))) return;
+
+    const feared = agent.beliefs.find((b) => b.mode === 'avoid' && b.confidence > 0.4);
+    const kind = feared?.outcome ?? this.rng.pick(['lightning', 'storm', 'blight', 'illness'] as const);
+    const born = maybeProtective(this.ctx, agent, kind);
+    if (!born) return;
+    agent.feel = { kind: 'epiphany', until: this.tick + 120 };
+    this.note('belief', `${agent.name}: ${this.beliefLine(born)}`);
+  }
+
   carryNews(agent: Agent, belief: Belief): void {
     agent.news = { beliefId: belief.id, told: [], until: this.tick + 420 };
     agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + 200 };
@@ -306,20 +382,22 @@ export class Simulation {
 
   // -------------------------------------------------------------- rendering
 
-  spawnMote(agent: Agent, practice: PracticeId): void {
+  spawnMote(agent: Agent, activity: ActivityId): void {
     if (this.motes.length > 140) return;
-    const loud = agent.beliefs.some((b) => b.practice === practice && b.confidence > 0.3);
+    const loud = agent.beliefs.some(
+      (b) => b.confidence > 0.3 && activitiesIn(b.subject).includes(activity),
+    );
     const religion = agent.religionId ? this.religions.get(agent.religionId) : null;
     this.motes.push({
       pos: { x: agent.pos.x, y: agent.pos.y },
-      glyph: PRACTICES[practice].glyph,
+      glyph: ACTIVITIES[activity].glyph,
       born: this.tick,
       colour: loud ? religion?.colour ?? '#d9a441' : '#7d8794',
       loud,
     });
   }
 
-  spawnGroupAct(initiator: Agent, joiners: Agent[], practice: PracticeId): void {
+  spawnGroupAct(initiator: Agent, joiners: Agent[], activity: ActivityId): void {
     const all = [initiator, ...joiners];
     const centre = all.reduce(
       (acc, a) => ({ x: acc.x + a.pos.x / all.length, y: acc.y + a.pos.y / all.length }),
@@ -329,12 +407,12 @@ export class Simulation {
       centre,
       members: all.map((a) => ({ ...a.pos })),
       born: this.tick,
-      practice,
+      activity,
     });
     if (all.length >= 3) {
       this.note(
         'rite',
-        `${all.length} of them ${PRACTICES[practice].phrase} together over ${placeName(this.world, centre)}, following ${initiator.name}.`,
+        `${all.length} of them ${ACTIVITIES[activity].verb} together at ${placeName(this.world, centre)}, following ${initiator.name}.`,
       );
     }
   }
@@ -419,11 +497,13 @@ export class Simulation {
       }
       case 'hail': {
         world.splash(pos, radius, (t, f) => { t.food = clamp01(t.food - 0.35 * f * m); });
+        this.flattenFields(pos, radius, 0.6 * m);
         for (const a of nearby(radius)) a.health = clamp01(a.health - 0.05 * m);
         break;
       }
       case 'frost': {
         world.splash(pos, radius, (t, f) => { t.food = clamp01(t.food - 0.45 * f * m); });
+        this.flattenFields(pos, radius, 0.8 * m);
         for (const a of nearby(radius)) a.needs.warmth = clamp01(a.needs.warmth - 0.25 * m);
         weather.forced = { moisture: 0, temp: -0.7 * m, ticks: 400 };
         break;
@@ -438,6 +518,7 @@ export class Simulation {
           t.moisture = clamp01(t.moisture - 0.6 * f * m);
           t.food = clamp01(t.food - 0.3 * f * m);
         });
+        this.flattenFields(pos, radius, 0.5 * m);
         weather.forced = { moisture: -1 * m, temp: 0.3 * m, ticks: 700 };
         break;
       }
@@ -458,6 +539,11 @@ export class Simulation {
         world.splash(pos, radius, (t, f) => {
           if (t.terrain === 'grass' || t.terrain === 'forest') t.food = clamp01(t.food + 0.9 * f * m);
         });
+        // And the crop comes on in a rush, which is what they will notice.
+        for (const s of this.structures) {
+          if (s.kind !== 'field' || dist(s.pos, pos) > radius) continue;
+          s.stock = clamp01(s.stock + 0.7 * m);
+        }
         break;
       }
       case 'blight':
@@ -466,6 +552,15 @@ export class Simulation {
           t.food = clamp01(t.food - 0.85 * f * m);
           if (event.kind === 'fire') t.scorch = clamp01(t.scorch + f * m);
         });
+        this.flattenFields(pos, radius, m);
+        // Fire in a village is not only a field problem.
+        if (event.kind === 'fire') {
+          for (const s of this.structures) {
+            if (s.kind !== 'house' || dist(s.pos, pos) > radius) continue;
+            s.stock = Math.max(0, s.stock - 4 * m);
+            s.size = Math.min(1, s.stock / 8);
+          }
+        }
         break;
       }
       case 'wind': {
@@ -486,6 +581,26 @@ export class Simulation {
     }
   }
 
+  /**
+   * Ruin whatever is growing here. Without this the granary quietly insulates the
+   * village from everything the player does, and a blight becomes an abstraction.
+   */
+  private flattenFields(pos: Vec, radius: number, severity: number): void {
+    let ruined = 0;
+    for (const structure of this.structures) {
+      if (structure.kind !== 'field') continue;
+      if (dist(structure.pos, pos) > radius) continue;
+      if (structure.stock < 0.15) continue;
+      structure.stock = Math.max(0, structure.stock - severity);
+      ruined += 1;
+    }
+    // Some of what was already brought in goes with it.
+    if (ruined) {
+      this.store.grain = Math.max(0, this.store.grain - ruined * severity * 6);
+      this.note('life', `${ruined} of the fields are ruined.`);
+    }
+  }
+
   /** God powers. The only thing the player can actually do. */
   invoke(powerId: PowerId, pos: Vec): boolean {
     const power = POWER_BY_ID[powerId];
@@ -503,11 +618,23 @@ export class Simulation {
     agent.alive = false;
     agent.says = null;
     this.recentDeaths += 1;
-    this.note('life', `${agent.name} ${cause === 'struck' ? 'is killed where they stood' : 'dies'}.`);
+    this.note(
+      'life',
+      cause === 'struck'
+        ? `${agent.name} is killed where they stood.`
+        : cause === 'mob'
+          ? `${agent.name} is killed by the others.`
+          : `${agent.name} dies.`,
+    );
     record(this, 'death', {
       actor: agent.id,
       actorName: agent.name,
-      detail: cause === 'struck' ? `${agent.name} was killed where they stood.` : `${agent.name} died.`,
+      detail:
+        cause === 'struck'
+          ? `${agent.name} was killed where they stood.`
+          : cause === 'mob'
+            ? `${agent.name} was killed by the others.`
+            : `${agent.name} died.`,
       divine: cause === 'struck',
     });
     euhemerise(this, agent);
@@ -519,7 +646,7 @@ export class Simulation {
     const living = this.agents.filter((a) => a.alive);
     if (living.length >= this.params.populationCap || living.length < 2) return;
 
-    const candidates = living.filter((a) => a.needs.food > 0.55 && a.age > 400 && a.health > 0.6);
+    const candidates = living.filter((a) => a.needs.food > 0.4 && a.age > 400 && a.health > 0.55);
     if (candidates.length < 2) return;
 
     const parentA = this.rng.pick(candidates);
@@ -567,10 +694,18 @@ export class Simulation {
       const speaker = living[this.rng.int(living.length)];
       if (!speaker || this.tick - speaker.lastConverse < 30) continue;
       const listener = this.rng.weighted(
-        living.filter((a) => a.id !== speaker.id && dist(a.pos, speaker.pos) < 4),
+        living.filter(
+          (a) => a.id !== speaker.id && dist(a.pos, speaker.pos) < 4 && !avoids(a, speaker),
+        ),
         (a) => 1 + a.traits.conformity,
       );
       if (!listener) continue;
+      const dispute = quarrels(speaker, listener);
+      if (dispute.length) {
+        argue(this, speaker, listener, this.rng.pick(dispute));
+        continue;
+      }
+
       const spread = converse(this.ctx, speaker, listener);
       if (spread) {
         const line = this.beliefLine(spread);
@@ -601,12 +736,20 @@ export class Simulation {
   revealDoctrine(
     religion: Religion,
     prophet: Agent,
-    practice: PracticeId,
+    activity: ActivityId,
     outcome: EventKind,
     mode: 'do' | 'avoid',
     why: string | null,
   ): void {
-    const belief = makeBelief(this.ctx, prophet, practice, outcome, religion.deityId, 0.75, EVENTS[outcome].valence);
+    const belief = makeBelief(
+      this.ctx,
+      prophet,
+      { t: 'act', activity },
+      outcome,
+      religion.deityId,
+      0.75,
+      EVENTS[outcome].valence,
+    );
     belief.mode = mode;
     belief.revealed = true;
     belief.confidence = 0.62;
@@ -661,6 +804,11 @@ export class Simulation {
       params: this.params,
       agents: this.agents,
       deityNameOf: (id) => (id ? this.deities.get(id)?.name ?? null : null),
+      regionName: (region) => regionNameOf(this, region),
+      personName: (id) => {
+        const person = this.agentsById.get(id);
+        return person?.alive ? person.name : null;
+      },
       ensureDeity: (agent, event, salience) => ensureDeity(this, agent, event, salience),
       note: (kind, text) => this.note(kind, text),
       entrenchmentOf: (agent, belief) => {
@@ -673,7 +821,7 @@ export class Simulation {
         agent.says = { text: truncate(line, 74), until: this.tick + 200 };
         this.note(
           'belief',
-          `${agent.name} ${PRACTICES[belief.practice].phrase}, and then ${EVENTS[event.kind].phrase}. ${line}`,
+          `${agent.name} ${ACTIVITIES[agent.activity].verb}, and then ${EVENTS[event.kind].phrase}. ${line}`,
         );
         record(this, 'belief_formed', {
           actor: agent.id,
@@ -689,23 +837,51 @@ export class Simulation {
   }
 
   beliefLine(belief: Belief): string {
-    return beliefText(belief, this.deityNameFor(belief), this.personNameFor(belief));
+    return beliefText(belief, this.deityNameFor(belief), this.ctx);
   }
 
   /** The same belief phrased to sit inside a longer sentence. */
   beliefClause(belief: Belief): string {
-    return beliefClause(belief, this.deityNameFor(belief), this.personNameFor(belief));
+    return beliefClause(belief, this.deityNameFor(belief), this.ctx);
   }
 
-  /** Only while they are alive: once they die the name belongs to a god. */
-  private personNameFor(belief: Belief): string | null {
-    if (!belief.aboutAgentId) return null;
-    const person = this.agentsById.get(belief.aboutAgentId);
-    return person?.alive ? person.name : null;
+  regionName = (region: number): string => regionNameOf(this, region);
+
+  /** Everything needed to put a belief into words, for the panels. */
+  get termContext() {
+    return this.ctx;
   }
+
+  regionAt(pos: Vec): number {
+    return regionAt(this, pos);
+  }
+
+  get daylight(): number {
+    return daylight(this.tick);
+  }
+
+  get night(): boolean {
+    return isNight(this.tick);
+  }
+
+  placeName(pos: Vec): string {
+    return placeName(this.world, pos);
+  }
+
+
 
   private deityNameFor(belief: Belief): string | null {
     return belief.deityId ? this.deities.get(belief.deityId)?.name ?? null : null;
+  }
+
+  /** Somebody broke a prohibition in the open; whoever holds it takes offence. */
+  witnessTransgression(transgressor: Agent, activity: ActivityId): void {
+    witnessTransgression(this, transgressor, activity);
+  }
+
+  /** Public so conflict.ts can end a life without reaching into internals. */
+  killAgent(agent: Agent, cause: string): void {
+    this.kill(agent, cause);
   }
 
   /** Structured log entry for the story sifter. */

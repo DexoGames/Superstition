@@ -159,6 +159,16 @@ button {
 
 @keyframes pulse { 50% { opacity: 0.55; } }
 
+.camera-hint {
+  position: absolute;
+  bottom: 8px;
+  right: 12px;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--ink-faint);
+  pointer-events: none;
+}
+
 .hover-card {
   position: absolute;
   pointer-events: none;
@@ -292,6 +302,30 @@ button {
   line-height: 1.6;
 }
 
+.mode-switch {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.mode-switch button {
+  flex: 1;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 7px 4px;
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-faint);
+}
+
+.mode-switch button.on {
+  border-color: var(--gold);
+  color: var(--gold);
+  background: #2c2718;
+}
+
 /* ---------------------------------------------------------------- cards */
 
 .card {
@@ -302,6 +336,15 @@ button {
   margin-bottom: 10px;
   background: var(--panel-2);
 }
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.card-head h3 { margin: 0; }
 
 .card .sub {
   font-size: 11px;

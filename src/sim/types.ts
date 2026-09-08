@@ -8,6 +8,14 @@ export interface Tile {
   moisture: number;
   food: number;
   scorch: number;
+  /** Standing wood, on forest tiles. Cut down by chopping, grows back slowly. */
+  timber: number;
+  /**
+   * A mineral seep. There are only a few on any map, and the Vesk cannot live
+   * without them, which makes those places important before anybody has decided
+   * they mean anything.
+   */
+  brack: number;
 }
 
 export type EventKind =
@@ -63,36 +71,75 @@ export interface WorldEvent {
   subjectId?: string;
 }
 
-export type PracticeId =
-  | 'dance' | 'chant' | 'clap' | 'stack' | 'offer' | 'wash' | 'facesun'
-  | 'backward' | 'touchtree' | 'whistle' | 'bury' | 'sleepeast' | 'ochre'
-  | 'silence' | 'spin' | 'ash' | 'redberry' | 'breakstick' | 'kneel' | 'hum';
+export type ActivityId =
+  | 'chop' | 'build' | 'sow' | 'tend' | 'harvest' | 'forage' | 'haul'
+  | 'eat' | 'drink' | 'rest' | 'firewood' | 'wash' | 'lick'
+  | 'talk' | 'chant' | 'dance' | 'hum' | 'silence'
+  | 'kneel' | 'stack' | 'offer' | 'bury' | 'ochre' | 'spin' | 'whistle'
+  | 'clap' | 'breakstick' | 'touchtree' | 'facesun' | 'backward' | 'ash';
 
-export interface PracticeDef {
+export interface ActivityDef {
   label: string;
-  /** Drawn as a floating mote when the act is performed. */
-  glyph: string;
-  /**
-   * Social practices are contagious: performing one in company pulls others in,
-   * which is how a private tic becomes a collective rite.
-   */
-  social: boolean;
-  /** Past tense, for chronicle lines. */
-  phrase: string;
-  /** Gerund, for belief statements. */
+  /** Past tense, for the chronicle: "Vel <verb>". */
+  verb: string;
+  /** Gerund, for belief statements: "<gerund> brings rain". */
   gerund: string;
-  /**
-   * How much the act stands out in memory. Unusual acts win attribution, which
-   * is why superstitions attach to spinning three times and not to walking.
-   */
-  unusualness: number;
+  /** Drawn over their head while they are doing it. */
+  glyph: string;
+  /** Social activities pull in whoever is standing nearby. */
+  social: boolean;
+  /** Work keeps the village alive; the rest is what people do with the time left. */
+  work: boolean;
 }
+
+/**
+ * The circumstances an act can be performed in. These matter more than the acts
+ * do: a villager who has chopped wood every day of their life will never suspect
+ * chopping wood, but they have never chopped wood *at night*.
+ */
+export type FacetId =
+  | 'alone' | 'in_group' | 'at_night' | 'at_dawn' | 'in_rain' | 'in_cold' | 'in_heat'
+  | 'near_home' | 'near_water' | 'in_woods' | 'high_up' | 'near_crops'
+  | 'near_holy' | 'near_closed' | 'hungry';
+
+export interface FacetDef {
+  label: string;
+  /** Fits after an act: "chopping wood <phrase>". */
+  phrase: string;
+  /** How suspicious this circumstance is before novelty is taken into account. */
+  weight: number;
+}
+
+/**
+ * What a belief is about, as a composable expression rather than a fixed shape.
+ * See terms.ts - the point is that anything can be associated with anything,
+ * including combinations of things, without any of those combinations being
+ * anticipated here.
+ */
+export type Term =
+  | { t: 'act'; activity: ActivityId }
+  | { t: 'facet'; facet: FacetId }
+  | { t: 'place'; region: number }
+  | { t: 'person'; agentId: string }
+  /** All true of one occasion: chopping wood, at night, in the north woods. */
+  | { t: 'all'; terms: Term[] }
+  /** All true somewhere in memory, in any order: chanting, and painting the face. */
+  | { t: 'with'; terms: Term[] }
+  /** True in this order: chanting, and then kneeling. */
+  | { t: 'then'; terms: Term[] }
+  /** Any one will do. Usually the result of two rites being merged. */
+  | { t: 'any'; terms: Term[] };
 
 export interface ActionRecord {
   tick: number;
-  practice: PracticeId;
+  activity: ActivityId;
+  /** Everything that was true about the circumstances at the time. */
+  facets: FacetId[];
+  region: number;
+  /** Who was standing close enough to be part of the occasion. */
+  near: string[];
   pos: Vec;
-  /** Deliberate acts (drinking, eating, resting) as opposed to idle gestures. */
+  /** Deliberate acts as opposed to idle fidgeting. */
   deliberate: boolean;
 }
 
@@ -100,17 +147,18 @@ export interface Belief {
   id: string;
   /** Shared by every copy descended from one original idea; used for prevalence. */
   lineage: string;
-  practice: PracticeId;
+  subject: Term;
   outcome: EventKind;
-  /** 'do' is a rite to perform, 'avoid' is a taboo. */
-  mode: 'do' | 'avoid';
-  deityId: string | null;
   /**
-   * Set when the belief is about a person rather than about the world. Somebody
-   * survived something inexplicable in front of witnesses, and now the rite is
-   * performed toward them.
+   * 'do'      - doing this brings the outcome about (a rite)
+   * 'avoid'   - doing this draws the outcome down (a taboo)
+   * 'prevent' - doing this keeps the outcome away (a protective rite)
+   *
+   * Preventive beliefs are the most durable of the three, because they are
+   * confirmed by nothing happening, which is what usually happens.
    */
-  aboutAgentId?: string;
+  mode: 'do' | 'avoid' | 'prevent';
+  deityId: string | null;
   confidence: number;
   hits: number;
   misses: number;
@@ -156,11 +204,17 @@ export interface Needs {
   warmth: number;
   safety: number;
   social: number;
+  /** Mineral salts, taken from seeps in the rock. They cannot make their own. */
+  brack: number;
+  /** Strength for work. Spent on labour, returned only by sleep. */
+  vigour: number;
 }
 
 export type ActionKind =
   | 'forage' | 'drink' | 'rest' | 'wander' | 'socialise'
-  | 'pilgrimage' | 'rite' | 'build' | 'flee' | 'proselytise';
+  | 'pilgrimage' | 'rite' | 'flee' | 'proselytise'
+  | 'chop' | 'haul' | 'build' | 'sow' | 'tend' | 'harvest' | 'firewood' | 'idle'
+  | 'seek_brack' | 'stray';
 
 /** Short-lived visual markers. The simulation owns them; the canvas just draws them. */
 export interface Mote {
@@ -177,14 +231,14 @@ export interface Link {
   to: Vec;
   born: number;
   colour: string;
-  kind: 'convert' | 'news';
+  kind: 'convert' | 'news' | 'quarrel';
 }
 
 export interface GroupAct {
   centre: Vec;
   members: Vec[];
   born: number;
-  practice: PracticeId;
+  activity: ActivityId;
 }
 
 export interface Agent {
@@ -199,6 +253,8 @@ export interface Agent {
   traits: Traits;
   mood: number;
   action: ActionKind;
+  /** The last thing they actually did, for the icon over their head. */
+  activity: ActivityId;
   target: Vec | null;
   /** Stick with the current task until this tick. Without it they dither and starve. */
   commitUntil: number;
@@ -210,8 +266,31 @@ export interface Agent {
   religionId: string | null;
   devotion: number;
   /** Personal repertoire of idle gestures, drawn from at random. */
-  habits: PracticeId[];
+  habits: ActivityId[];
+  /**
+   * A lifetime tally of what this person has done and where. Familiarity is
+   * exculpatory: things done ten thousand times are invisible as causes, and
+   * suspicion falls on whatever they have hardly ever done.
+   */
+  experience: {
+    activities: Partial<Record<ActivityId, number>>;
+    facets: Partial<Record<FacetId, number>>;
+    regions: number[];
+    /**
+     * How often they have done a particular thing in a particular circumstance,
+     * keyed "activity|facet". This is what makes chopping wood *at night*
+     * suspicious to a man who has chopped wood every day of his life and lived
+     * through just as many nights: he has never done the two together.
+     */
+    pairs: Partial<Record<string, number>>;
+  };
+  /** What they are carrying home. */
+  wood: number;
+  /** The house they sleep in, if they have got one built. */
+  homeId: string | null;
   says: { text: string; until: number } | null;
+  /** A short-lived state of mind, drawn as a mark above them. */
+  feel: { kind: 'fear' | 'epiphany' | 'doubt' | 'anger'; until: number } | null;
   testimony: { text: string; tick: number } | null;
   /**
    * Something just happened that they cannot keep to themselves. While this is
@@ -224,6 +303,10 @@ export interface Agent {
   veneration: number;
   /** Names of venerated forebears, kept so a reputation outlives its owner. */
   descendantOf: string[];
+  /** Ill feeling toward particular people, by their id. Grows from argument. */
+  grudges: Record<string, number>;
+  /** Set when brack starvation has taken their sense of what they were doing. */
+  strayingSince: number | null;
 }
 
 export interface Deity {
@@ -235,6 +318,8 @@ export interface Deity {
   temperament: number;
   bornTick: number;
   founderId: string;
+  /** What happened, and to whom, on the day somebody first named this. */
+  origin: { account: string; founder: string; kind: EventKind; divine: boolean } | null;
   /** Set when this god used to be a person who died. */
   mortalId?: string;
   evidence: number;
@@ -269,7 +354,7 @@ export interface Religion {
   ritesPerformed: number;
 }
 
-export type StructureKind = 'cairn' | 'ward' | 'decoy' | 'forbidden';
+export type StructureKind = 'cairn' | 'ward' | 'decoy' | 'forbidden' | 'house' | 'field' | 'fire';
 
 /**
  * A place that exists because of something people believe. Cairns are raised for
@@ -283,13 +368,16 @@ export interface Structure {
   /** Grows with tending, falls down without it. */
   size: number;
   religionId: string | null;
-  /** The belief that justifies it. */
+  /** The belief that justifies it, for the places belief builds. */
   lineage: string | null;
-  practice: PracticeId | null;
   outcome: EventKind | null;
   builtTick: number;
   lastTended: number;
   name: string | null;
+  /** Houses and fires: how much wood has gone into it. Fields: how ripe. */
+  stock: number;
+  /** Why this place exists, kept so it can still be answered years later. */
+  origin: { tick: number; account: string; founders: string[] } | null;
 }
 
 export type ChronicleKind =
@@ -309,7 +397,7 @@ export type StoryKind =
   | 'belief_formed' | 'belief_lost' | 'conversion' | 'transgression'
   | 'death' | 'birth' | 'revelation' | 'schism' | 'faith_founded'
   | 'faith_lost' | 'rite' | 'structure' | 'decoy_struck'
-  | 'veneration' | 'apotheosis';
+  | 'veneration' | 'apotheosis' | 'quarrel' | 'mob' | 'straying' | 'commandment';
 
 export interface StoryRecord {
   id: string;
@@ -335,7 +423,7 @@ export interface Arc {
   key: string;
   pattern:
     | 'martyr' | 'vindication' | 'false_prophet' | 'heresy' | 'apostasy'
-    | 'long_silence' | 'ground_closed' | 'decoy_answered' | 'apotheosis';
+    | 'long_silence' | 'ground_closed' | 'decoy_answered' | 'apotheosis' | 'feud';
   tick: number;
   participants: string[];
   records: StoryRecord[];
@@ -355,12 +443,29 @@ export interface StatSample {
   lineages: Record<string, number>;
 }
 
+/** One body of weather, drifting across the map on the wind. */
+export interface WeatherCell {
+  id: string;
+  pos: Vec;
+  radius: number;
+  /** Swells from 0 to 1 and back down over its life. */
+  strength: number;
+  /** How much water it is carrying; below about half it is only cloud. */
+  wet: number;
+  drift: number;
+  age: number;
+  life: number;
+}
+
 export interface WeatherState {
   temp: number;
   rain: number;
   wind: number;
   cloud: number;
   season: number;
+  /** Radians. Everything in the sky moves this way. */
+  windDir: number;
+  cells: WeatherCell[];
   /** Lingering overrides pushed by god powers, so drought and heat persist. */
   forced: { moisture: number; temp: number; ticks: number };
 }

@@ -1,4 +1,4 @@
-import { PRACTICES } from '../sim/practices';
+import { phraseOf } from '../sim/terms';
 import type { Simulation } from '../sim/sim';
 import { EVENTS, type EventKind } from '../sim/types';
 import type { LlmLayer } from '../sim/llm';
@@ -6,8 +6,8 @@ import { History } from './History';
 
 export function SignsPanel({ sim, llm }: { sim: Simulation; llm: LlmLayer | null }) {
   const census = sim.beliefCensus();
-  const pleases = rank(census, 'do');
-  const angers = rank(census, 'avoid');
+  const pleases = rank(census, 'do', sim.termContext);
+  const angers = rank(census, 'avoid', sim.termContext);
 
   return (
     <div className="panel">
@@ -168,11 +168,12 @@ function LlmSettings({ sim, llm }: { sim: Simulation; llm: LlmLayer | null }) {
 function rank(
   census: ReturnType<Simulation['beliefCensus']>,
   mode: 'do' | 'avoid',
+  ctx: { regionName(r: number): string; personName(id: string): string | null },
 ): { label: string; holders: number }[] {
   const totals = new Map<string, number>();
   for (const row of census) {
     if (row.example.mode !== mode) continue;
-    const label = PRACTICES[row.example.practice].label;
+    const label = phraseOf(row.example.subject, ctx);
     totals.set(label, (totals.get(label) ?? 0) + row.holders);
   }
   return [...totals.entries()]

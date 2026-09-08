@@ -1,8 +1,8 @@
-import { clamp, clamp01, lerp, type Rng } from './rng';
-import type { EventKind, Vec, WeatherState } from './types';
+import { clamp, clamp01, dist, lerp, nextId, type Rng } from './rng';
+import type { EventKind, Vec, WeatherCell, WeatherState } from './types';
 import type { World } from './world';
 
-/** Ticks in a full year. Seasons drive the baseline the random walk wanders around. */
+/** Ticks in a full year. Seasons drive the baseline the weather wanders around. */
 export const YEAR = 2400;
 
 export function initialWeather(): WeatherState {
@@ -12,6 +12,8 @@ export function initialWeather(): WeatherState {
     wind: 0.2,
     cloud: 0.3,
     season: 0,
+    windDir: 0.6,
+    cells: [],
     forced: { moisture: 0, temp: 0, ticks: 0 },
   };
 }
@@ -24,34 +26,112 @@ export function seasonName(season: number): string {
 }
 
 /**
- * A slow random walk pulled toward a seasonal baseline. The point is that the
- * weather is genuinely arbitrary - if you never touch a single control, the
- * villagers will still build a theology out of this noise.
+ * Weather as a handful of things moving across the map, rather than one number
+ * for the whole world.
+ *
+ * Cells blow in off the edge on the prevailing wind, swell, and thin out, and
+ * they drag their rain and their shadow along with them. It matters because it
+ * makes the sky *local*: it can be raining on the fields and dry at the seep, and
+ * the Vesk notice things like that.
  */
-export function stepWeather(w: WeatherState, rng: Rng): void {
+export function stepWeather(w: WeatherState, world: World, rng: Rng): void {
   w.season = (w.season + 1 / YEAR) % 1;
 
   if (w.forced.ticks > 0) w.forced.ticks -= 1;
   else w.forced = { moisture: 0, temp: 0, ticks: 0 };
 
   const seasonalTemp = Math.sin(w.season * Math.PI * 2 - Math.PI / 2) * 0.55;
-  const seasonalRain = 0.32 + Math.sin(w.season * Math.PI * 2 + 0.8) * 0.18;
+  const seasonalWet = 0.32 + Math.sin(w.season * Math.PI * 2 + 0.8) * 0.18;
 
-  // A forced spell shifts the target the walk relaxes toward. It must never be
-  // added to the current value, or a drought would keep deepening its own cause.
   const targetTemp = clamp(seasonalTemp + w.forced.temp * 0.55, -1, 1);
-  const targetCloud = clamp01(seasonalRain + w.forced.moisture * 0.3 + rng.gauss() * 0.28);
-
   w.temp = clamp(lerp(w.temp, targetTemp, 0.005) + rng.gauss() * 0.005, -1, 1);
-  w.cloud = clamp01(lerp(w.cloud, targetCloud, 0.012));
-  w.rain = clamp01(lerp(w.rain, Math.max(0, w.cloud - 0.42) * 1.8, 0.02));
-  w.wind = clamp01(lerp(w.wind, rng.next() * 0.6 + w.cloud * 0.3, 0.008));
+
+  // The prevailing wind turns slowly, and everything in the sky follows it.
+  w.windDir += rng.gauss() * 0.02;
+  w.wind = clamp01(lerp(w.wind, 0.25 + Math.abs(rng.gauss()) * 0.5, 0.006));
+
+  const wetness = clamp01(seasonalWet + w.forced.moisture * 0.4);
+  if (rng.chance(0.014 + wetness * 0.026) && w.cells.length < 7) {
+    w.cells.push(spawnCell(w, world, rng, wetness));
+  }
+
+  const speed = 0.012 + w.wind * 0.045;
+  for (const cell of w.cells) {
+    cell.age += 1;
+    cell.pos.x += Math.cos(w.windDir) * speed * cell.drift;
+    cell.pos.y += Math.sin(w.windDir) * speed * cell.drift;
+    // Swell, hold, thin out.
+    cell.strength = Math.sin(Math.min(1, cell.age / cell.life) * Math.PI) ** 0.6;
+  }
+
+  w.cells = w.cells.filter(
+    (cell) =>
+      cell.age < cell.life &&
+      cell.pos.x > -cell.radius - 6 &&
+      cell.pos.x < world.width + cell.radius + 6 &&
+      cell.pos.y > -cell.radius - 6 &&
+      cell.pos.y < world.height + cell.radius + 6,
+  );
+
+  // The old scalar readings survive as the view from the middle of the map, so
+  // everything that only wants to know "is it raining" still works.
+  const centre = { x: world.width / 2, y: world.height / 2 };
+  w.cloud = clamp01(cloudAt(w, centre) * 0.85 + wetness * 0.25);
+  w.rain = clamp01(rainAt(w, centre));
+}
+
+function spawnCell(w: WeatherState, world: World, rng: Rng, wetness: number): WeatherCell {
+  // Weather enters from the side the wind is coming from, which is the opposite
+  // side to the one it is blowing towards. Getting this backwards spawns every
+  // cell downwind, where it promptly blows off the map and it never rains.
+  const blow = { x: Math.cos(w.windDir), y: Math.sin(w.windDir) };
+  const along = rng.next();
+  const inset = 8;
+  const pos: Vec =
+    Math.abs(blow.x) > Math.abs(blow.y)
+      ? { x: blow.x > 0 ? -inset : world.width + inset, y: along * world.height }
+      : { x: along * world.width, y: blow.y > 0 ? -inset : world.height + inset };
+
+  const heavy = rng.chance(0.25 + wetness * 0.4);
+  return {
+    id: nextId('wc'),
+    pos,
+    radius: rng.range(6, 16),
+    strength: 0,
+    wet: heavy ? rng.range(0.55, 1) : rng.range(0.05, 0.4),
+    drift: rng.range(0.7, 1.4),
+    age: 0,
+    life: rng.range(900, 2600),
+  };
+}
+
+/** How much cloud is over this spot, 0..1. */
+export function cloudAt(w: WeatherState, pos: Vec): number {
+  let total = 0;
+  for (const cell of w.cells) {
+    const d = dist(cell.pos, pos);
+    if (d > cell.radius) continue;
+    total += (1 - d / cell.radius) * cell.strength;
+  }
+  return clamp01(total);
+}
+
+/** How hard it is raining on this spot, 0..1. */
+export function rainAt(w: WeatherState, pos: Vec): number {
+  let total = 0;
+  for (const cell of w.cells) {
+    if (cell.wet < 0.45) continue;
+    const d = dist(cell.pos, pos);
+    const reach = cell.radius * 0.85;
+    if (d > reach) continue;
+    total += (1 - d / reach) * cell.strength * cell.wet;
+  }
+  return clamp01(total);
 }
 
 /**
- * Weather rolls its own events. `rate` scales how chatty the sky is; the natural
- * stream is deliberately generous, because an untouched world should still
- * produce enough salient moments to seed religion.
+ * Weather rolls its own events, and rolls them where the weather actually is. A
+ * storm breaks under a cloud, not in clear sky on the far side of the island.
  */
 export function rollNaturalEvent(
   w: WeatherState,
@@ -61,17 +141,30 @@ export function rollNaturalEvent(
 ): { kind: EventKind; pos: Vec; radius: number; magnitude: number } | null {
   if (!rng.chance(rate)) return null;
 
+  const cell = w.cells.length ? rng.weighted(w.cells, (c) => c.strength * c.radius) : null;
+  const underCloud = Boolean(cell) && rng.chance(0.75);
+  const pos =
+    underCloud && cell
+      ? {
+          x: clamp(cell.pos.x + rng.gauss() * cell.radius * 0.7, 1, world.width - 2),
+          y: clamp(cell.pos.y + rng.gauss() * cell.radius * 0.7, 1, world.height - 2),
+        }
+      : world.randomLand(rng);
+
+  const wet = underCloud && cell ? cell.wet * cell.strength : 0;
+  const cover = cloudAt(w, pos);
+
   const candidates: { kind: EventKind; weight: number }[] = [
-    { kind: 'rain', weight: w.cloud * 4.5 },
-    { kind: 'storm', weight: w.cloud * w.wind * 1.7 },
-    { kind: 'lightning', weight: w.cloud * w.wind * 0.8 },
-    { kind: 'sunbeam', weight: (1 - w.cloud) * 2.6 },
-    { kind: 'drought', weight: Math.max(0, w.temp) * (1 - w.cloud) * 1.6 },
-    { kind: 'fog', weight: (1 - w.wind) * w.cloud * 1.2 },
-    { kind: 'hail', weight: w.cloud * Math.max(0, -w.temp + 0.2) * 1.0 },
-    { kind: 'rainbow', weight: w.rain * (1 - w.cloud) * 3.0 + 0.08 },
+    { kind: 'rain', weight: wet * 5.5 },
+    { kind: 'storm', weight: wet * w.wind * 2.4 },
+    { kind: 'lightning', weight: wet * w.wind * 1.2 },
+    { kind: 'sunbeam', weight: (1 - cover) * 2.6 },
+    { kind: 'drought', weight: Math.max(0, w.temp) * (1 - cover) * 1.6 },
+    { kind: 'fog', weight: (1 - w.wind) * cover * 1.2 },
+    { kind: 'hail', weight: wet * Math.max(0, -w.temp + 0.2) * 1.2 },
+    { kind: 'rainbow', weight: wet * (1 - cover) * 3 + 0.08 },
     { kind: 'frost', weight: Math.max(0, -w.temp) * 1.5 },
-    { kind: 'heat', weight: Math.max(0, w.temp) * 1.2 },
+    { kind: 'heat', weight: Math.max(0, w.temp) * (1 - cover) * 1.2 },
     { kind: 'wind', weight: w.wind * 1.4 },
     { kind: 'quake', weight: 0.05 },
     { kind: 'bounty', weight: 0.4 },
@@ -83,7 +176,7 @@ export function rollNaturalEvent(
 
   return {
     kind: chosen.kind,
-    pos: world.randomLand(rng),
+    pos,
     radius: rng.range(4, 11),
     magnitude: clamp01(rng.range(0.35, 0.95)),
   };

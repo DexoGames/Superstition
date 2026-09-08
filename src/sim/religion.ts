@@ -1,9 +1,16 @@
 import { clamp01, dist, nextId } from './rng';
-import { PRACTICES } from './practices';
+import { ACTIVITIES } from './activities';
 import { deityEpithet, deityName, religionColour, religionName } from './names';
-import { recordAction } from './beliefs';
+import { perform } from './agent';
+import { activitiesIn, peopleIn } from './terms';
+import type { Belief } from './types';
 import { EVENTS, type Agent, type Deity, type EventKind, type Religion, type Vec, type WorldEvent } from './types';
 import type { Simulation } from './sim';
+
+/** The act at the heart of a creed, for the moment they all do it together. */
+function riteAct(belief: Belief) {
+  return activitiesIn(belief.subject)[0] ?? 'kneel';
+}
 
 export const RITE_INTERVAL = 520;
 /** A village this size cannot sustain an unbounded number of sects. */
@@ -63,6 +70,12 @@ export function ensureDeity(
     temperament: def.valence,
     bornTick: sim.tick,
     founderId: agent.id,
+    origin: {
+      account: `${agent.name} was ${ACTIVITIES[agent.activity].gerund} at ${sim.placeName(event.pos)} when ${def.phrase}, and decided something had meant it.`,
+      founder: agent.name,
+      kind: event.kind,
+      divine: event.divine,
+    },
     evidence: salience,
     description: null,
     absorbed: [],
@@ -144,8 +157,11 @@ export function updateVeneration(sim: Simulation): void {
   const totals = new Map<string, number>();
   for (const agent of sim.living) {
     for (const belief of agent.beliefs) {
-      if (!belief.aboutAgentId) continue;
-      totals.set(belief.aboutAgentId, (totals.get(belief.aboutAgentId) ?? 0) + belief.confidence);
+      const subjects = peopleIn(belief.subject);
+      if (!subjects.length) continue;
+      for (const who of subjects) {
+        totals.set(who, (totals.get(who) ?? 0) + belief.confidence);
+      }
     }
   }
 
@@ -178,7 +194,7 @@ export function updateVeneration(sim: Simulation): void {
 export function euhemerise(sim: Simulation, agent: Agent): void {
   if (agent.veneration < 0.3) return;
 
-  const beliefs = sim.living.flatMap((a) => a.beliefs.filter((b) => b.aboutAgentId === agent.id));
+  const beliefs = sim.living.flatMap((a) => a.beliefs.filter((b) => peopleIn(b.subject).includes(agent.id)));
   if (!beliefs.length) return;
 
   const domains = [...new Set(beliefs.map((b) => b.outcome))].slice(0, 5);
@@ -190,6 +206,12 @@ export function euhemerise(sim: Simulation, agent: Agent): void {
     temperament: beliefs.reduce((acc, b) => acc + EVENTS[b.outcome].valence, 0) / beliefs.length,
     bornTick: sim.tick,
     founderId: agent.id,
+    origin: {
+      account: `${agent.name} lived here, and died here. The name went on being said.`,
+      founder: agent.name,
+      kind: domains[0] ?? 'death',
+      divine: false,
+    },
     mortalId: agent.id,
     evidence: beliefs.reduce((acc, b) => acc + b.confidence, 0),
     description: null,
@@ -199,7 +221,7 @@ export function euhemerise(sim: Simulation, agent: Agent): void {
 
   for (const holder of sim.living) {
     for (const belief of holder.beliefs) {
-      if (belief.aboutAgentId !== agent.id) continue;
+      if (!peopleIn(belief.subject).includes(agent.id)) continue;
       belief.deityId = deity.id;
       // Death makes a belief about somebody harder to argue with, not easier.
       belief.confidence = clamp01(belief.confidence + 0.2 * (1 - belief.confidence));
@@ -242,7 +264,11 @@ export function updateFaiths(sim: Simulation): void {
 
   for (const [lineage, members] of byLineage) {
     if (sim.religions.size >= MAX_RELIGIONS) break;
-    if (members.length < sim.params.congregationSize) continue;
+    // A congregation is a share of the village, not a fixed count - four
+    // believers in a village of nine is a faith; in a village of forty it is a
+    // rumour.
+    const needed = Math.max(3, Math.min(sim.params.congregationSize, Math.ceil(sim.living.length * 0.22)));
+    if (members.length < needed) continue;
     const exemplar = members[0].beliefs.find((b) => b.lineage === lineage)!;
     const centre = centroid(members);
     const deity = exemplar.deityId
@@ -304,11 +330,16 @@ function foundReligion(
     size: 1,
     religionId: religion.id,
     lineage: religion.doctrine[0] ?? null,
-    practice: null,
     outcome: null,
     builtTick: sim.tick,
     lastTended: sim.tick,
-    name: null,
+    name: 'the Cairn',
+    stock: 0,
+    origin: {
+      tick: sim.tick,
+      account: `Raised when ${members.length} of them first kept the same rule together.`,
+      founders: members.slice(0, 4).map((m) => m.name),
+    },
   });
 
   if (schismOf) {
@@ -554,7 +585,9 @@ function performRite(sim: Simulation, religion: Religion, present: Agent[]): voi
 
   for (const agent of present) {
     agent.action = 'rite';
-    recordAction(sim.beliefContext(), agent, exemplar.practice, true);
+    // Whatever the creed says to do, done here, now, together. If the creed is
+    // about a circumstance rather than an act, they simply gather and wait.
+    perform(sim, agent, riteAct(exemplar), true);
     agent.devotion = clamp01(agent.devotion + 0.08);
   }
 
@@ -570,7 +603,7 @@ function performRite(sim: Simulation, religion: Religion, present: Agent[]): voi
   sim.riteFlash = { pos: religion.holySite, until: sim.tick + 90, colour: religion.colour };
   sim.note(
     'rite',
-    `${present.length} of ${religion.name} ${PRACTICES[exemplar.practice].phrase} together at the high place. They are waiting for ${EVENTS[exemplar.outcome].label.toLowerCase()}.`,
+    `${present.length} of ${religion.name} ${ACTIVITIES[riteAct(exemplar)].verb} together at the high place. They are waiting for ${EVENTS[exemplar.outcome].label.toLowerCase()}.`,
   );
 
   const prophet = religion.prophetId ? sim.agentsById.get(religion.prophetId) : undefined;

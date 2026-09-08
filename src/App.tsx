@@ -10,11 +10,13 @@ import { AgentInspector } from './ui/AgentInspector';
 import { Chronicle, formatTick } from './ui/Chronicle';
 import { SignsPanel } from './ui/SignsPanel';
 import { SagaPanel } from './ui/SagaPanel';
+import { CovenantPanel } from './ui/CovenantPanel';
+import { progressOf } from './sim/game';
 
-const SPEEDS = [0, 10, 30, 80];
-const SPEED_LABEL = ['❙❙', '1×', '3×', '8×'];
+const SPEEDS = [0, 3, 10, 30, 90];
+const SPEED_LABEL = ['❙❙', '½×', '1×', '3×', '9×'];
 
-type Tab = 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
+type Tab = 'covenant' | 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
 
 export default function App() {
   const sim = useMemo(() => new Simulation(), []);
@@ -22,7 +24,7 @@ export default function App() {
   if (!llmRef.current) llmRef.current = sim.attachLlm();
 
   const version = useSyncExternalStore(sim.subscribe, sim.getVersion);
-  const [speed, setSpeed] = useState(1);
+  const [speed, setSpeed] = useState(2);
   const [power, setPower] = useState<PowerDef | null>(null);
   const [tab, setTab] = useState<Tab>('faiths');
 
@@ -73,7 +75,9 @@ export default function App() {
 
           <div className="stat">
             <b>{formatTick(sim.tick)}</b>
-            <span>{seasonName(sim.weather.season)}</span>
+            <span>
+              {seasonName(sim.weather.season)} · {sim.night ? 'night' : 'day'}
+            </span>
           </div>
           <div className="stat">
             <b>{sim.living.length}</b>
@@ -84,6 +88,19 @@ export default function App() {
               {believers}/{sim.living.length}
             </b>
             <span>believe something</span>
+          </div>
+          <div className="stat">
+            <b>
+              {sim.structures.filter((s) => s.kind === 'house').length}·
+              {sim.structures.filter((s) => s.kind === 'field').length}
+            </b>
+            <span>houses · fields</span>
+          </div>
+          <div className="stat">
+            <b>
+              {Math.floor(sim.store.grain)}·{Math.floor(sim.store.wood)}
+            </b>
+            <span>grain · wood</span>
           </div>
           <div className="stat">
             <b>{sim.deities.size}</b>
@@ -97,6 +114,13 @@ export default function App() {
             <b>{Math.floor(sim.favour)}</b>
             <span>favour of {MAX_FAVOUR}</span>
           </div>
+
+          {sim.game.mode === 'covenant' && sim.game.covenant && (
+            <div className="stat">
+              <b>{Math.round(progressOf(sim, sim.game.covenant).fraction * 100)}%</b>
+              <span>commandment</span>
+            </div>
+          )}
 
           {sim.inCrisis && (
             <div className="stat crisis">
@@ -140,6 +164,7 @@ export default function App() {
         <div className="tabs">
           {(
             [
+              ['covenant', 'You'],
               ['faiths', 'Faiths'],
               ['soul', 'Soul'],
               ['saga', 'Saga'],
@@ -153,6 +178,15 @@ export default function App() {
           ))}
         </div>
 
+        {tab === 'covenant' && (
+          <CovenantPanel
+            sim={sim}
+            onMode={(mode) => {
+              sim.game.mode = mode;
+              sim.bump();
+            }}
+          />
+        )}
         {tab === 'faiths' && (
           <PantheonPanel
             sim={sim}

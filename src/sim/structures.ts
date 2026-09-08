@@ -1,5 +1,5 @@
 import { clamp01, dist, nextId } from './rng';
-import { PRACTICES } from './practices';
+
 import { EVENTS, type Agent, type EventKind, type Structure, type Vec } from './types';
 import type { Simulation } from './sim';
 
@@ -19,6 +19,11 @@ const MAX_STRUCTURES = 14;
 /** Closed ground is powerful and permanent, so there must not be much of it. */
 const MAX_FORBIDDEN = 3;
 const DECAY = 0.0009;
+
+/** The places belief builds, as opposed to the ones the village builds. */
+const TENDABLE: Structure['kind'][] = ['cairn', 'ward', 'decoy'];
+const belongsToBelief = (s: Structure) =>
+  s.kind === 'cairn' || s.kind === 'ward' || s.kind === 'decoy' || s.kind === 'forbidden';
 
 /**
  * Ground can only be closed off if doing so does not strand anybody. A taboo
@@ -49,7 +54,7 @@ export function siteRadius(structure: Structure): number {
 /** Runs on a slow cycle alongside the faith update. */
 export function updateStructures(sim: Simulation): void {
   decay(sim);
-  if (sim.structures.length >= MAX_STRUCTURES) return;
+  if (sim.structures.filter((s) => s.lineage).length >= MAX_STRUCTURES) return;
 
   // Group the population's convictions by idea, so siting is driven by what is
   // actually widely held rather than by any one person's notions.
@@ -64,7 +69,7 @@ export function updateStructures(sim: Simulation): void {
       if (!where) continue;
       let kind: Structure['kind'] = SCARRING.includes(belief.outcome) ? 'forbidden' : 'ward';
       if (kind === 'forbidden' && !canCloseGround(sim, where)) kind = 'ward';
-      raise(sim, kind, where, row.lineage, belief.practice, belief.outcome);
+      raise(sim, kind, where, row.lineage, belief.outcome);
       return; // one per cycle, so places arrive one at a time
     }
   }
@@ -94,7 +99,7 @@ function maybeDecoy(sim: Simulation, census: ReturnType<Simulation['beliefCensus
     const away = farFrom(sim, home);
     if (!away) continue;
     const example = census.find((r) => r.example.outcome === outcome && r.example.mode === 'avoid')!;
-    raise(sim, 'decoy', away, example.lineage, example.example.practice, outcome);
+    raise(sim, 'decoy', away, example.lineage, outcome);
     return;
   }
 }
@@ -104,7 +109,6 @@ function raise(
   kind: Structure['kind'],
   pos: Vec,
   lineage: string,
-  practice: Structure['practice'],
   outcome: EventKind,
 ): Structure {
   const holders = sim.living.filter((a) => a.beliefs.some((b) => b.lineage === lineage));
@@ -118,14 +122,20 @@ function raise(
     size: kind === 'forbidden' ? 1.4 : 0.6,
     religionId,
     lineage,
-    practice,
     outcome,
     builtTick: sim.tick,
     lastTended: sim.tick,
-    name: null,
+    name: placeName(sim, kind, outcome),
+    stock: 0,
+    origin: {
+      tick: sim.tick,
+      account: '',
+      founders: holders.slice(0, 4).map((h) => h.name),
+    },
   };
   sim.structures.push(structure);
   const account = describeRaising(sim, structure, holders.length);
+  if (structure.origin) structure.origin.account = account;
   sim.note('faith', account);
   sim.recordStory('structure', { detail: account, title: arcTitle(sim, structure) });
   sim.llm?.nameStructure(structure, sim.structureMeaning(structure));
@@ -145,6 +155,32 @@ function arcTitle(sim: Simulation, structure: Structure): string {
     default:
       return `The cairn at ${where}`;
   }
+}
+
+/**
+ * Places are named for what happened at them, which is how places actually get
+ * named. Claude will overwrite this with something better when it is switched
+ * on; without it the map still reads like somewhere people have lived.
+ */
+const PLACE_WORDS: Record<string, string[]> = {
+  lightning: ['the Burnt Ground', 'the Struck Acre', 'the White Scar'],
+  death: ['the Quiet Acre', 'the Last Place', 'the Still Ground'],
+  quake: ['the Shaken Ground', 'the Broken Acre'],
+  illness: ['the Sick Ground', 'the Grey Acre'],
+  fire: ['the Black Acre', 'the Burnt Ground'],
+  blight: ['the Sour Field', 'the Rotted Acre'],
+  hail: ['the Stone-Struck Field', 'the Bruised Acre'],
+  frost: ['the Cold Stones', 'the Hard Ground'],
+  drought: ['the Dry Acre', 'the Thirsty Ground'],
+  storm: ['the Loud Ground', 'the Wind Acre'],
+};
+
+function placeName(sim: Simulation, kind: Structure['kind'], outcome: EventKind): string {
+  if (kind === 'cairn') return sim.rng.pick(['the Cairn', 'the Stones', 'the High Place']);
+  if (kind === 'decoy') return sim.rng.pick(['the Figure', 'the Standing Man', 'the Other One']);
+  const words = PLACE_WORDS[outcome];
+  if (words) return sim.rng.pick(words);
+  return kind === 'forbidden' ? 'the Closed Ground' : 'the Marker';
 }
 
 function describeRaising(sim: Simulation, structure: Structure, holders: number): string {
@@ -171,22 +207,26 @@ function describePlace(sim: Simulation, pos: Vec): string {
 /** Untended places fall down. Abandoned faiths leave ruins. */
 function decay(sim: Simulation): void {
   for (const structure of sim.structures) {
+    if (!structure.lineage && structure.kind !== 'cairn') continue;
     const stale = sim.tick - structure.lastTended;
     if (stale > 900) structure.size -= DECAY * 120;
     // Forbidden ground does not need anyone to maintain it. Nobody goes there;
     // that is the whole point, and it is exactly why it never wears away.
     if (structure.kind === 'forbidden') structure.size = Math.max(structure.size, 1.2);
   }
-  const gone = sim.structures.filter((s) => s.size <= 0.15);
+  const gone = sim.structures.filter((s) => s.size <= 0.15 && belongsToBelief(s));
   for (const s of gone) {
     sim.note('faith', `${s.name ?? 'The marker'} at ${describePlace(sim, s.pos)} has fallen down. Nobody rebuilds it.`);
   }
-  sim.structures = sim.structures.filter((s) => s.size > 0.15);
+  sim.structures = sim.structures.filter((s) => s.size > 0.15 || !belongsToBelief(s));
 }
 
 /** What standing near these places does to a person, applied each tick. */
 export function structureEffects(sim: Simulation, agent: Agent): void {
   for (const structure of sim.structures) {
+    if (structure.kind === 'house' || structure.kind === 'field' || structure.kind === 'fire') {
+      continue;
+    }
     const d = dist(agent.pos, structure.pos);
 
     if (structure.kind === 'forbidden') {
@@ -242,7 +282,7 @@ export function buildSite(sim: Simulation, agent: Agent): Structure | null {
   let best: Structure | null = null;
   let bestD = Infinity;
   for (const structure of sim.structures) {
-    if (structure.kind === 'forbidden') continue;
+    if (!TENDABLE.includes(structure.kind)) continue;
     if (structure.size >= 4) continue;
     const theirs =
       structure.religionId === agent.religionId ||
@@ -342,17 +382,28 @@ export function structureLabel(structure: Structure): string {
       return 'the marker';
     case 'decoy':
       return 'the figure';
+    case 'house':
+      return 'a house';
+    case 'field':
+      return 'a field';
+    case 'fire':
+      return 'the fire';
     default:
       return 'the closed ground';
   }
 }
 
 export function structureDescription(structure: Structure): string {
-  const practice = structure.practice ? PRACTICES[structure.practice].gerund : null;
   const outcome = structure.outcome ? EVENTS[structure.outcome].label.toLowerCase() : 'it';
   switch (structure.kind) {
+    case 'house':
+      return 'Somebody sleeps here.';
+    case 'field':
+      return structure.stock >= 1 ? 'Ripe, and ready to take in.' : 'Sown, and coming on.';
+    case 'fire':
+      return structure.stock > 0 ? 'Lit. People gather round it after dark.' : 'Gone out.';
     case 'cairn':
-      return practice ? `Where they gather for ${practice}.` : 'Where they gather.';
+      return 'Where they gather.';
     case 'ward':
       return `Set up where the ${outcome} struck. They stand near it when frightened.`;
     case 'decoy':

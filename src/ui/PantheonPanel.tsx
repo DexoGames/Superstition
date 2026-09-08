@@ -2,11 +2,27 @@ import { doctrineText } from '../sim/religion';
 import { structureDescription, structureLabel } from '../sim/structures';
 import type { Simulation } from '../sim/sim';
 import { EVENTS } from '../sim/types';
+import { formatTick } from './Chronicle';
+import { Sigil } from './Sigil';
+
+/** The village builds houses and fields; belief builds these. */
+const SACRED = ['cairn', 'ward', 'decoy', 'forbidden'];
+
+/** Ticks as the Vesk would reckon them: days and seasons, never numbers. */
+function describeAge(ticks: number): string {
+  const days = Math.max(1, Math.round(ticks / 200));
+  if (days < 2) return 'a day';
+  if (days < 14) return `${days} days`;
+  const seasons = Math.round(days / 3);
+  if (seasons < 4) return `${seasons} seasons`;
+  return `${Math.round(days / 12)} years`;
+}
 
 export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (id: string) => void }) {
   const religions = [...sim.religions.values()].sort((a, b) => b.adherents.length - a.adherents.length);
   const deities = [...sim.deities.values()].sort((a, b) => b.evidence - a.evidence);
   const unaffiliated = sim.living.filter((a) => !a.religionId).length;
+  const census = sim.beliefCensus();
 
   if (!deities.length) {
     return (
@@ -38,11 +54,16 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
         const prophet = religion.prophetId ? sim.agentsById.get(religion.prophetId) : null;
         const clauses = doctrineText(sim, religion);
         const sermon = religion.sermons[religion.sermons.length - 1];
+        const age = sim.tick - religion.foundedTick;
 
         return (
           <div key={religion.id} className="card" style={{ borderLeftColor: religion.colour }}>
-            <h3>{religion.name}</h3>
+            <div className="card-head">
+              {religion.doctrine[0] && <Sigil id={religion.doctrine[0]} size={26} colour={religion.colour} />}
+              <h3>{religion.name}</h3>
+            </div>
             <div className="sub">
+              Founded {formatTick(religion.foundedTick)}, {describeAge(age)} ago ·{' '}
               {religion.adherents.length} adherents · {religion.ritesPerformed} rites kept
               {religion.schismOf ? ' · broke away' : ''}
               {prophet && (
@@ -68,12 +89,27 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
 
             {religion.creed && <p className="creed">“{religion.creed}”</p>}
 
-            {clauses.map((clause, i) => (
-              <div key={i} className={`clause${clause.startsWith('Never') ? ' avoid' : ''}`}>
-                <span className="mark">{i + 1}</span>
-                <span>{clause}</span>
-              </div>
-            ))}
+            {religion.doctrine.map((lineage, i) => {
+              const row = census.find((c) => c.lineage === lineage);
+              const clause = clauses[i];
+              if (!clause) return null;
+              return (
+                <div key={lineage} className={`clause${clause.includes('Nobody does it') ? ' avoid' : ''}`}>
+                  <span className="mark">{i + 1}</span>
+                  <span>
+                    {clause}
+                    {row && (
+                      <span className="sub">
+                        {' '}
+                        — kept by {row.holders}, {Math.round(row.confidence * 100)}% sure
+                        {row.example.hits + row.example.misses > 0 &&
+                          `, answered ${row.example.hits} of ${row.example.hits + row.example.misses} times`}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
 
             {sermon && (
               <>
@@ -95,10 +131,11 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
         );
       })}
 
-      {sim.structures.length > 0 && (
+      {sim.structures.some((s) => SACRED.includes(s.kind)) && (
         <>
-          <h4>Places</h4>
+          <h4>Places belief has made</h4>
           {[...sim.structures]
+            .filter((s) => SACRED.includes(s.kind))
             .sort((a, b) => a.builtTick - b.builtTick)
             .map((structure) => {
               const religion = structure.religionId
@@ -118,6 +155,19 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
                 >
                   <h3 style={{ fontSize: 14 }}>{structureLabel(structure)}</h3>
                   <div className="sub">{structureDescription(structure)}</div>
+                  {structure.origin && (
+                    <>
+                      <p className="testimony" style={{ marginTop: 6 }}>
+                        {structure.origin.account}
+                      </p>
+                      <div className="sub">
+                        Made {formatTick(structure.origin.tick)},{' '}
+                        {describeAge(sim.tick - structure.origin.tick)} ago
+                        {structure.origin.founders.length > 0 &&
+                          ` · by ${structure.origin.founders.join(', ')}`}
+                      </div>
+                    </>
+                  )}
                   {religion && <div className="sub">Kept by {religion.name}.</div>}
                 </div>
               );
@@ -126,10 +176,27 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
       )}
 
       <h4>The pantheon</h4>
-      {deities.map((deity) => (
+      {deities.map((deity) => {
+        const followers = sim.living.filter((a) =>
+          a.beliefs.some((b) => b.deityId === deity.id && b.confidence > 0.3),
+        );
+        const rites = sim.beliefCensus().filter((c) => c.example.deityId === deity.id);
+        const kin = deities.filter(
+          (other) =>
+            other.id !== deity.id && other.domains.some((d) => deity.domains.includes(d)),
+        );
+        return (
         <div key={deity.id} className="card">
-          <h3>{deity.name}</h3>
+          <div className="card-head">
+            <Sigil id={deity.id} size={30} colour="#d9a441" />
+            <h3>{deity.name}</h3>
+          </div>
           <div className="sub">{deity.epithets.join(' · ')}</div>
+          <div className="sub">
+            Named {formatTick(deity.bornTick)}, {describeAge(sim.tick - deity.bornTick)} ago
+            {deity.mortalId ? ' · was one of them once' : ''}
+          </div>
+          {deity.origin && <p className="testimony">{deity.origin.account}</p>}
           {deity.mortalId && (
             <div className="sub" style={{ color: 'var(--gold)' }}>
               Was a person here, once.
@@ -147,11 +214,36 @@ export function PantheonPanel({ sim, onSelect }: { sim: Simulation; onSelect: (i
                 : 'Thought to be unpredictable.'}
             {deity.absorbed.length > 0 && ` Was also ${deity.absorbed.join(', ')}.`}
           </div>
+          <div className="sub" style={{ marginTop: 6 }}>
+            {followers.length
+              ? `${followers.length} of ${sim.living.length} say the name.`
+              : 'Nobody says the name any more.'}
+          </div>
+          {rites.length > 0 && (
+            <>
+              <h4 style={{ margin: '10px 0 4px' }}>What is done about it</h4>
+              {rites.slice(0, 4).map((row) => (
+                <div key={row.lineage} className="clause">
+                  <Sigil id={row.lineage} size={16} colour="#a49b8b" />
+                  <span>
+                    {row.text}
+                    <span className="sub"> — {row.holders} keep it</span>
+                  </span>
+                </div>
+              ))}
+            </>
+          )}
+          {kin.length > 0 && (
+            <div className="sub" style={{ marginTop: 8 }}>
+              Spoken of alongside {kin.map((k) => k.name).join(', ')}, who share its concerns.
+            </div>
+          )}
           <div className="bar warm">
             <i style={{ width: `${Math.min(100, deity.evidence * 2)}%` }} />
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
