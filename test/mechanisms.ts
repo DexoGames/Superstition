@@ -15,7 +15,8 @@ import {
 } from '../src/sim/beliefs';
 import { perform } from '../src/sim/agent';
 import { decoyStruck, siteRadius } from '../src/sim/structures';
-import { argue, considerViolence, contradicts, quarrels } from '../src/sim/conflict';
+import { contradicts, quarrels } from '../src/sim/conflict';
+import { fieldOf, meet, reckoning, resolve } from '../src/sim/interaction';
 import { sigilFor } from '../src/sim/sigil';
 import { activitiesIn, compose, facetsIn, peopleIn, satisfiedBy } from '../src/sim/terms';
 import { progressOf } from '../src/sim/game';
@@ -778,8 +779,19 @@ console.log('\nFalling out');
     `${found.length} quarrel(s) between them`,
   );
 
+  // The encounter is one function over a continuous field. Nothing chose to have
+  // an argument; the contradiction is simply an input, and what comes out the
+  // other side is what an argument is.
+  b.pos = { ...a.pos };
   const before = { a: a.mood, b: b.mood };
-  argue(sim, a, b, [mine, theirs]);
+  const ectx = sim.encounterCtx();
+  const seen = fieldOf(ectx, a, b, []);
+  check(
+    'a live contradiction shows up in the field',
+    seen.field.contradiction > 0.7,
+    `contradiction ${seen.field.contradiction.toFixed(2)}`,
+  );
+  sim.resolveMeeting(a, b);
   check(
     'arguing costs both of them something',
     a.mood < before.a && b.mood < before.b,
@@ -790,14 +802,162 @@ console.log('\nFalling out');
     Object.keys(a.grudges).length + Object.keys(b.grudges).length > 0,
   );
 
-  // Violence must need all three gates, not just hostility.
-  const target = sim.living[2];
-  for (const other of sim.living) {
-    if (other.id !== target.id) other.grudges[target.id] = 0.9;
+  // The same function, run over a field with no contradiction in it, does the
+  // opposite thing. This is the whole claim of the redesign: argument and
+  // persuasion are not two behaviours, they are two regions.
+  const hostile = resolve({ ...seen.field, contradiction: 0.9, novelty: 0.2, conviction: 0.85 });
+  const easy = resolve({ ...seen.field, contradiction: 0, novelty: 1, conviction: 0.85, grudge: 0 });
+  check(
+    'contradiction produces concession and ill-will',
+    hostile.concession > easy.concession && hostile.enmity > easy.enmity,
+    `concession ${hostile.concession.toFixed(3)} against ${easy.concession.toFixed(3)}`,
+  );
+  check(
+    'and its absence produces transmission and warmth instead',
+    easy.transmission > hostile.transmission && easy.affinity > hostile.affinity,
+    `transmission ${easy.transmission.toFixed(3)} against ${hostile.transmission.toFixed(3)}`,
+  );
+
+  // A lopsided field converts rather than merely bruising: the loser of an
+  // argument can now take on what beat them, which the old separate `argue`
+  // path could not produce at all.
+  const lopsided = resolve({
+    ...seen.field,
+    contradiction: 0.8,
+    conviction: 0.95,
+    charisma: 0.95,
+    yielding: 0.95,
+    novelty: 1,
+    backing: 0.9,
+    audience: 0.8,
+  });
+  check(
+    'a one-sided argument can convert rather than only bruise',
+    lopsided.concession > 0.1 && lopsided.transmission > 0.05,
+    `concession ${lopsided.concession.toFixed(2)}, transmission ${lopsided.transmission.toFixed(2)}`,
+  );
+}
+
+console.log('\nViolence, with no gate to hide behind');
+{
+  // The three-condition gate is gone: crisis, crowd size, village size and the
+  // memory of the last killing are continuous terms now. Rarity therefore has to
+  // be a property of the shape of the function, so these checks measure it.
+  const sim = new Simulation(31);
+  for (let t = 0; t < 1200; t++) sim.step();
+  const base = fieldOf(sim.encounterCtx(), sim.living[0], sim.living[1], []).field;
+  const hated = {
+    grudge: 1, ambient: 1, duress: 1, expendable: 1, sated: 0,
+    audience: 1, arousal: 1, contradiction: 1,
+  };
+
+  const worst = resolve({ ...base, ...hated });
+  const settled = resolve({ ...base, ...hated, duress: 0 });
+  const lonely = resolve({ ...base, ...hated, audience: 0 });
+  const recent = resolve({ ...base, ...hated, sated: 1 });
+  const liked = resolve({ ...base, ...hated, grudge: 0, ambient: 0 });
+  const tiny = resolve({ ...base, ...hated, expendable: 0 });
+
+  check(
+    'good times take the danger out of hatred',
+    settled.coercion < worst.coercion * 0.05,
+    `${settled.coercion.toFixed(4)} against ${worst.coercion.toFixed(4)}`,
+  );
+  check('and so does having nobody else there', lonely.coercion < worst.coercion * 0.25, `${lonely.coercion.toFixed(4)}`);
+  check('a village that has just done this cannot do it again', recent.coercion < 1e-9);
+  check('a village too small to spare anybody does not', tiny.coercion < 1e-9);
+  check('and nobody is in danger from people who bear them no ill will', liked.coercion < 1e-9);
+
+  // Empirically: over long untouched runs, killing stays rare, and a village
+  // that kills is a village having a bad time. This is the check that replaced
+  // the three-condition gate, and it is the one to watch if the curve is retuned.
+  let killings = 0;
+  let seeds = 0;
+  let strained = 0;
+  for (let seed = 60; seed < 68; seed++) {
+    const run = new Simulation(seed);
+    for (let t = 0; t < 9000; t++) run.step();
+    if (!run.living.length) continue;
+    seeds += 1;
+    killings += run.killings;
+    if (run.killings > 0 && run.hardship > run.hardshipBaseline) strained += 1;
   }
-  sim.crisisSince = null;
-  considerViolence(sim, target, 'testing');
-  check('no killing without a crisis', target.alive);
+  check(
+    'killings stay rare across long runs',
+    seeds > 0 && killings / seeds < 2.5,
+    `${killings} across ${seeds} villages of 9000 ticks`,
+  );
+  check(
+    'and a village that kills is a village having a bad time',
+    killings === 0 || strained > 0,
+    `${strained} of the killing villages were above their own hardship baseline`,
+  );
+
+  // "Rare" and "never" look identical in a sampled run, and the difference
+  // matters: with the three-condition gate gone, the only thing keeping this
+  // mechanism alive is the shape of a curve, and an earlier tuning killed it
+  // outright without failing a single check. This asserts the curve directly.
+  const crowd = sim.living.slice(1, 8);
+  const victim = sim.living[0];
+  for (const a of crowd) a.grudges[victim.id] = 0.9;
+
+  const fires = (pressure: number, tries: number) => {
+    victim.pressure = pressure;
+    let n = 0;
+    for (let i = 0; i < tries; i++) if (reckoning(sim.encounterCtx(), victim, crowd).length) n += 1;
+    return n;
+  };
+  check(
+    'a village that has thoroughly closed in on somebody does eventually kill them',
+    fires(0.95, 4000) > 0,
+    'the lethal curve is reachable at all',
+  );
+  check(
+    'and one that has merely fallen out with them does not',
+    fires(0.35, 4000) === 0,
+    'nothing at low pressure across four thousand chances',
+  );
+}
+
+console.log('\nOne function, many readings');
+{
+  // Every named behaviour the old dispatch table had must be reachable as a
+  // region of the same output space, out of the same call.
+  const sim = new Simulation(77);
+  for (let t = 0; t < 4000; t++) sim.step();
+  const pair = sim.living.slice(0, 2);
+  const base = fieldOf(sim.encounterCtx(), pair[0], pair[1], []).field;
+
+  const region = (over: Partial<typeof base>) => resolve({ ...base, ...over });
+  const gossip = region({ contradiction: 0, novelty: 1, conviction: 0.8, charisma: 0.8, yielding: 0.8, grudge: 0 });
+  const rite = region({ contradiction: 0, overlap: 1, regard: 0.8, charisma: 0.9, yielding: 0.9, standing: 0.8, novelty: 0 });
+  const row = region({ contradiction: 0.9, conviction: 0.9, grudge: 0.6, arousal: 0.9, novelty: 0.1 });
+
+  check(
+    'gossip is the region where ideas pass',
+    gossip.transmission > gossip.enmity && gossip.transmission > row.transmission,
+    `${gossip.transmission.toFixed(2)} transmission`,
+  );
+  check(
+    'a rite is the region where people fall in',
+    rite.entrainment > gossip.entrainment && rite.entrainment > row.entrainment,
+    `${rite.entrainment.toFixed(2)} against ${gossip.entrainment.toFixed(2)}`,
+  );
+  check(
+    'a row is the region where ill-will is made',
+    row.enmity > row.transmission && row.enmity > gossip.enmity,
+    `${row.enmity.toFixed(2)} enmity`,
+  );
+
+  // And a real meeting, run end to end, is resolved both ways rather than
+  // dispatched one way.
+  pair[1].pos = { ...pair[0].pos };
+  const outcome = meet(sim.encounterCtx(), pair[0], pair[1], sim.living.slice(2, 5));
+  check(
+    'a real encounter is resolved in both directions',
+    Number.isFinite(outcome.meeting.advantage) && outcome.effects.length > 0,
+    `${outcome.effects.length} effects, advantage ${outcome.meeting.advantage.toFixed(3)}`,
+  );
 }
 
 console.log('\nSigils');

@@ -40,16 +40,12 @@ export const DRAIN = {
 /** Sleep is the only thing that gives strength back. */
 export const VIGOUR_RECOVERY = 0.0075;
 
-/** Work costs strength. Nobody raises a roof on an empty tank. */
-export const VIGOUR_COST: Partial<Record<string, number>> = {
-  chop: 0.0011,
-  build: 0.0010,
-  haul: 0.0009,
-  harvest: 0.0008,
-  tend: 0.0005,
-  sow: 0.0005,
-  firewood: 0.0006,
-};
+/**
+ * Work costs strength, but what it costs is a property of the action rather than
+ * a table over here keyed by the same names. See `ActionDef.vigour`
+ * (`actions.ts:67`) - the cost now lives beside the thing that charges it, and a
+ * new action cannot forget to declare one.
+ */
 
 /** Below this, they cannot work at all. */
 export const SPENT = 0.18;

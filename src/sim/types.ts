@@ -210,11 +210,110 @@ export interface Needs {
   vigour: number;
 }
 
+/**
+ * What a Vesk can be doing with their turn.
+ *
+ * A closed vocabulary, and one value per entry in actions.ts - the table there
+ * is a mapped type over this union, so the two cannot drift apart. ('sow' used
+ * to be listed here and was unreachable: sowing is an activity performed inside
+ * `tend`, not a thing anybody sets out to do. Nothing noticed for as long as
+ * there were three separate switches to keep in step.)
+ */
 export type ActionKind =
   | 'forage' | 'drink' | 'rest' | 'wander' | 'socialise'
   | 'pilgrimage' | 'rite' | 'flee' | 'proselytise'
-  | 'chop' | 'haul' | 'build' | 'sow' | 'tend' | 'harvest' | 'firewood' | 'idle'
+  | 'chop' | 'haul' | 'build' | 'tend' | 'harvest' | 'firewood' | 'idle'
   | 'seek_brack' | 'stray';
+
+/**
+ * The continuous input space of an encounter.
+ *
+ * One directed half: everything true about what `self` brings to bear on
+ * `other` at this moment. Nothing here names a kind of interaction. Whether a
+ * meeting reads afterwards as an argument, a conversion, a rite joined, or a
+ * village turning on somebody is decided by where these numbers land - not by
+ * anything having chosen a branch in advance.
+ *
+ * Every member is 0..1 unless noted.
+ */
+export interface Field {
+  // ---- what is between them
+  /** How much of what they hold, the other holds too. */
+  overlap: number;
+  /**
+   * The sharpest live incompatibility. Doctrinal contradiction and a
+   * prohibition broken in plain sight are the same quantity measured two ways,
+   * which is why they no longer need separate paths.
+   */
+  contradiction: number;
+  /** How unfamiliar what self is pressing would be to other. */
+  novelty: number;
+  /** -1..1. Kin, shared faith, rites kept together; minus ill feeling. */
+  regard: number;
+  /** Self's accumulated ill-will toward other. */
+  grudge: number;
+  /** The mean ill-will the bystanders hold toward other. A crowd's temper. */
+  ambient: number;
+
+  // ---- what self is
+  /** Conviction in whatever they are pressing. */
+  conviction: number;
+  charisma: number;
+  /** Veneration, and speaking for a faith. Being the sort of person who is heard. */
+  standing: number;
+  /** How charged they are right now: mood, fear, hunger, devotion, urgency. */
+  arousal: number;
+
+  // ---- what other is
+  /** Willingness to take on what they are told: conformity, low skepticism, loneliness. */
+  yielding: number;
+
+  // ---- the occasion
+  /** 1 when they are touching, 0 at the edge of earshot. */
+  closeness: number;
+  /** How many others are close enough to be part of it, saturating. */
+  audience: number;
+  /** The share of that audience already holding what self is pressing. */
+  backing: number;
+  /** How badly life is going, against the village's own baseline. */
+  duress: number;
+  /** How much a village this size could absorb losing somebody. */
+  expendable: number;
+  /** A decaying memory of the last killing. Blood recently shed makes more of it less likely. */
+  sated: number;
+}
+
+/**
+ * What the half-encounter did.
+ *
+ * No member names an event either. `argue`, `converse`, `witnessTransgression`
+ * and `considerViolence` are all regions of this output space rather than four
+ * things that could happen.
+ */
+export interface Exchange {
+  /** How much of self's offer takes root in other. */
+  transmission: number;
+  /** How much of other's contradicting conviction gives way. */
+  concession: number;
+  /** How much self's own conviction stiffens from having said it out loud. */
+  hardening: number;
+  /** Ill-will created in self toward other. */
+  enmity: number;
+  /** Warmth created in self toward other. */
+  affinity: number;
+  /** How much other is drawn into doing what self is doing. */
+  entrainment: number;
+  /**
+   * Collective force self contributes against other. One person's is nearly
+   * nothing; it is the sum across a crowd that matters, and the response to
+   * that sum is steep enough that the far tail is where somebody dies.
+   */
+  coercion: number;
+  /** How loud it was. Drives what is drawn and what is worth reporting. */
+  heat: number;
+}
+
+export type Feeling = 'fear' | 'epiphany' | 'doubt' | 'anger';
 
 /** Short-lived visual markers. The simulation owns them; the canvas just draws them. */
 export interface Mote {
@@ -232,6 +331,8 @@ export interface Link {
   born: number;
   colour: string;
   kind: 'convert' | 'news' | 'quarrel';
+  /** 0..1 how loud the exchange was. Drawn as weight, not as a different kind of line. */
+  heat: number;
 }
 
 export interface GroupAct {
@@ -290,7 +391,7 @@ export interface Agent {
   homeId: string | null;
   says: { text: string; until: number } | null;
   /** A short-lived state of mind, drawn as a mark above them. */
-  feel: { kind: 'fear' | 'epiphany' | 'doubt' | 'anger'; until: number } | null;
+  feel: { kind: Feeling; until: number } | null;
   testimony: { text: string; tick: number } | null;
   /**
    * Something just happened that they cannot keep to themselves. While this is
@@ -307,6 +408,29 @@ export interface Agent {
   grudges: Record<string, number>;
   /** Set when brack starvation has taken their sense of what they were doing. */
   strayingSince: number | null;
+  /**
+   * How much collective force is currently bearing on this person. Accumulated
+   * from the coercion every nearby Vesk contributes and decayed every tick, so
+   * a village closing in on somebody is a thing you can see building rather
+   * than an event that fires. Read by the canvas; read back by the encounter
+   * field, because being under pressure changes how you are treated.
+   */
+  pressure: number;
+  /**
+   * Last turn's ranked action scores, kept for the inspector. Pure output -
+   * nothing reads it back, and writing it consumes no randomness.
+   */
+  deliberation: { kind: ActionKind; score: number }[];
+  /** The last encounter this person had, for the inspector. Pure output. */
+  lastMeeting: {
+    withId: string;
+    withName: string;
+    tick: number;
+    field: Field;
+    exchange: Exchange;
+    /** What it would be called, after the fact. Never read back into anything. */
+    reading: string;
+  } | null;
 }
 
 export interface Deity {

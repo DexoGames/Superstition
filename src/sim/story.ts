@@ -29,7 +29,15 @@ export function record(sim: Simulation, kind: StoryKind, fields: Omit<StoryRecor
 }
 
 /** What a pattern hands back before scoring and identity are attached. */
-type Candidate = Pick<Arc, 'tick' | 'participants' | 'records' | 'title' | 'summary'>;
+type Candidate = Pick<Arc, 'tick' | 'participants' | 'records' | 'title' | 'summary'> & {
+  /**
+   * An explicit deduplication key, for patterns whose supporting records carry
+   * lineages that are incidental to the episode. Without it a feud is keyed by
+   * whichever quarrel happened to be in the recent window, so the same killing
+   * is told again every time that window slides.
+   */
+  key?: string;
+};
 
 interface Pattern {
   kind: Arc['pattern'];
@@ -82,6 +90,14 @@ const PATTERNS: Pattern[] = [
         );
         if (spread.length < 3) continue;
         const last = spread[spread.length - 1];
+        // The closing varies with how far it got, so a run of these reads as a
+        // history rather than as the same sentence eight times.
+        const close =
+          spread.length >= 8
+            ? 'By the end there was nobody left saying otherwise.'
+            : spread.length >= 5
+              ? 'It had stopped being one idea in one head.'
+              : 'Enough of them took it up that it outlived the argument.';
         out.push({
           tick: last.tick,
           participants: [born.actor!, ...spread.map((s) => s.subject!).filter(Boolean)],
@@ -90,7 +106,7 @@ const PATTERNS: Pattern[] = [
           summary:
             `${born.actorName} decided that ${born.detail} ` +
             `Over ${within(last.tick - born.tick)}, ${spread.length} others came round to it. ` +
-            `It is what the village believes now.`,
+            close,
         });
       }
       return out;
@@ -225,6 +241,9 @@ const PATTERNS: Pattern[] = [
           (r) => r.kind === 'quarrel' && (r.actor === killing.actor || r.subject === killing.actor),
         );
         out.push({
+          // Keyed on the killing itself. It is the episode; the quarrels are
+          // context, and which of them are still in the window is not.
+          key: `mob:${killing.id}`,
           tick: killing.tick,
           participants: [killing.actor!],
           records: [...before.slice(-3), killing],
@@ -270,6 +289,7 @@ export function sift(sim: Simulation): void {
       // Keyed on the idea and the people, not the moment, so an episode about
       // one belief is told once rather than every time it grows.
       const subject =
+        candidate.key ??
         candidate.records.find((r) => r.lineage)?.lineage ??
         candidate.participants.slice(0, 2).join(',');
       const key = `${pattern.kind}:${subject}`;

@@ -518,46 +518,28 @@ export function makeBelief(
 
 // ------------------------------------------------------------ transmission
 
-export function converse(
+/**
+ * An idea passes from one head to another.
+ *
+ * This used to be `converse`, and it used to answer two quite different
+ * questions at once: whether an idea should spread at all, and what happens to
+ * it structurally when it does. The first is a judgement about two people
+ * meeting, and it has gone to interaction.ts, where it is one region of one
+ * general function rather than a path of its own. The second is this - the
+ * copying, the drift, the lineage bookkeeping - and it stays exactly as it was,
+ * because it is the part that was already emergent.
+ *
+ * Nothing here decides. By the time it is called, the decision has been made.
+ */
+export function adopt(
   ctx: BeliefContext,
   speaker: Agent,
   listener: Agent,
-  urgency = 1,
-  only?: string,
+  belief: Belief,
 ): Belief | null {
-  speaker.needs.social = clamp01(speaker.needs.social + 0.3);
-  listener.needs.social = clamp01(listener.needs.social + 0.3);
   speaker.lastConverse = ctx.tick;
   listener.lastConverse = ctx.tick;
-
-  if (!speaker.beliefs.length) return null;
-
-  const belief = only
-    ? speaker.beliefs.find((b) => b.id === only) ?? null
-    : ctx.rng.weighted(
-        speaker.beliefs,
-        (b) => b.confidence * (0.4 + b.emotion * 0.8) * (0.7 + b.mci * 0.7),
-      );
-  if (!belief) return null;
-
-  const held = listener.beliefs.find((b) => b.lineage === belief.lineage);
-  if (held) {
-    const boost = 0.035 * (0.4 + speaker.traits.charisma);
-    held.confidence = clamp01(held.confidence + boost * (1 - held.confidence));
-    belief.confidence = clamp01(belief.confidence + boost * 0.6 * (1 - belief.confidence));
-    return null;
-  }
-
-  const p = clamp01(
-    belief.confidence *
-      (0.25 + speaker.traits.charisma * 0.9) *
-      (1 - listener.traits.skepticism * 0.75) *
-      (0.35 + listener.traits.conformity * 0.9) *
-      (0.8 + belief.mci * 0.5) *
-      urgency *
-      ctx.params.transmissionRate,
-  );
-  if (!ctx.rng.chance(p)) return null;
+  if (listener.beliefs.some((b) => b.lineage === belief.lineage)) return null;
 
   const copy: Belief = {
     ...belief,

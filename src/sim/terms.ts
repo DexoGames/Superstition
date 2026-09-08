@@ -30,6 +30,14 @@ export interface TermContext {
 // ------------------------------------------------------------------ shape
 
 export function leaves(term: Term): Term[] {
+  const cached = LEAVES.get(term);
+  if (cached) return cached;
+  const found = buildLeaves(term);
+  LEAVES.set(term, found);
+  return found;
+}
+
+function buildLeaves(term: Term): Term[] {
   switch (term.t) {
     case 'all':
     case 'with':
@@ -53,8 +61,33 @@ export function depth(term: Term): number {
   }
 }
 
+/**
+ * Memo tables for the pure derivations below.
+ *
+ * A `Term` is immutable everywhere - `compose`, `simplify` and the mutation in
+ * beliefs.ts all build new objects and never write into an existing one - so
+ * these are safe, and they matter: `termKey` builds strings and `activitiesIn`
+ * allocates arrays, and both are called tens of thousands of times a tick by
+ * the encounter field, by `dreadOf`, and by the canvas. Keying on the object
+ * lets the whole lot be computed once per idea rather than once per question.
+ */
+const KEYS = new WeakMap<Term, string>();
+const LEAVES = new WeakMap<Term, Term[]>();
+const ACTS = new WeakMap<Term, ActivityId[]>();
+const FACETS_IN = new WeakMap<Term, FacetId[]>();
+const REGIONS = new WeakMap<Term, number[]>();
+const PEOPLE = new WeakMap<Term, string[]>();
+
 /** A canonical string, so two spellings of the same idea compare equal. */
 export function termKey(term: Term): string {
+  const cached = KEYS.get(term);
+  if (cached !== undefined) return cached;
+  const key = buildKey(term);
+  KEYS.set(term, key);
+  return key;
+}
+
+function buildKey(term: Term): string {
   switch (term.t) {
     case 'act':
       return `a:${term.activity}`;
@@ -74,20 +107,28 @@ export function termKey(term: Term): string {
 
 export const sameTerm = (a: Term, b: Term) => termKey(a) === termKey(b);
 
+function memo<T>(table: WeakMap<Term, T[]>, term: Term, build: () => T[]): T[] {
+  const cached = table.get(term);
+  if (cached) return cached;
+  const found = build();
+  table.set(term, found);
+  return found;
+}
+
 export function activitiesIn(term: Term): ActivityId[] {
-  return leaves(term).flatMap((l) => (l.t === 'act' ? [l.activity] : []));
+  return memo(ACTS, term, () => leaves(term).flatMap((l) => (l.t === 'act' ? [l.activity] : [])));
 }
 
 export function facetsIn(term: Term): FacetId[] {
-  return leaves(term).flatMap((l) => (l.t === 'facet' ? [l.facet] : []));
+  return memo(FACETS_IN, term, () => leaves(term).flatMap((l) => (l.t === 'facet' ? [l.facet] : [])));
 }
 
 export function regionsIn(term: Term): number[] {
-  return leaves(term).flatMap((l) => (l.t === 'place' ? [l.region] : []));
+  return memo(REGIONS, term, () => leaves(term).flatMap((l) => (l.t === 'place' ? [l.region] : [])));
 }
 
 export function peopleIn(term: Term): string[] {
-  return leaves(term).flatMap((l) => (l.t === 'person' ? [l.agentId] : []));
+  return memo(PEOPLE, term, () => leaves(term).flatMap((l) => (l.t === 'person' ? [l.agentId] : [])));
 }
 
 /** Well-formed enough to be believed: not empty, not absurdly deep. */

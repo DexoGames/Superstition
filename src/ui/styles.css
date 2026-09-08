@@ -145,19 +145,28 @@ button {
   top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  padding: 6px 16px;
-  background: rgba(20, 22, 26, 0.9);
-  border: 1px solid var(--gold);
+  max-width: min(70%, 640px);
+  padding: 7px 18px;
+  background: rgba(20, 22, 26, 0.92);
+  border: 1px solid var(--gold-dim);
+  border-left: 2px solid var(--gold);
   border-radius: 3px;
-  font-size: 12px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--gold);
-  pointer-events: none;
-  animation: pulse 1.6s ease-in-out infinite;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--ink);
+  cursor: pointer;
+  text-align: center;
 }
 
-@keyframes pulse { 50% { opacity: 0.55; } }
+.rite-banner:hover { border-color: var(--gold); }
+.rite-banner.crisis, .rite-banner.crowd, .rite-banner.straying {
+  border-left-color: var(--blood);
+  animation: pulse 2.2s ease-in-out infinite;
+}
+.rite-banner.gathering { border-left-color: var(--gold); }
+.rite-banner.weather { border-left-color: var(--sky); }
+
+@keyframes pulse { 50% { opacity: 0.6; } }
 
 .camera-hint {
   position: absolute;
@@ -559,3 +568,111 @@ a.link {
 ::-webkit-scrollbar { width: 9px; }
 ::-webkit-scrollbar-track { background: var(--panel); }
 ::-webkit-scrollbar-thumb { background: #333a44; border-radius: 4px; }
+
+
+/* ------------------------------------------------------------------- now */
+
+.now .pulse { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+
+.pulse-row {
+  display: flex;
+  gap: 9px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 9px;
+  text-align: left;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-left-width: 2px;
+  border-radius: 3px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.pulse-row:hover { border-color: var(--gold-dim); background: #272b32; }
+.pulse-row .mark { font-style: normal; font-family: var(--mono); color: var(--ink-dim); }
+
+.pulse-row.crisis, .pulse-row.crowd, .pulse-row.quarrel, .pulse-row.straying {
+  border-left-color: var(--blood);
+}
+.pulse-row.crisis .mark, .pulse-row.crowd .mark, .pulse-row.straying .mark { color: var(--blood); }
+.pulse-row.gathering, .pulse-row.rising, .pulse-row.news { border-left-color: var(--gold); }
+.pulse-row.gathering .mark, .pulse-row.rising .mark, .pulse-row.news .mark { color: var(--gold); }
+.pulse-row.weather { border-left-color: var(--sky); }
+.pulse-row.weather .mark { color: var(--sky); }
+.pulse-row.waiting { border-left-color: var(--green); }
+.pulse-row.waiting .mark { color: var(--green); }
+
+.doing { display: flex; flex-direction: column; gap: 3px; }
+.doing div { display: grid; grid-template-columns: 120px 1fr 26px; gap: 8px; align-items: center; }
+.doing span { color: var(--ink-dim); font-size: 12px; }
+.doing b { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); text-align: right; }
+
+/* ------------------------------------------------- the weighing of actions */
+
+.weighing { display: flex; flex-direction: column; gap: 3px; margin-bottom: 10px; }
+.option { display: grid; grid-template-columns: 130px 1fr 42px; gap: 8px; align-items: center; }
+.option span { color: var(--ink-dim); font-size: 12px; }
+.option b { font-family: var(--mono); font-size: 11px; color: var(--ink-faint); text-align: right; }
+.option.on span { color: var(--gold); }
+.option.on b { color: var(--gold); }
+.option.on .bar i { background: var(--gold); }
+
+.field { display: grid; grid-template-columns: 132px 1fr; gap: 4px 8px; align-items: center; margin-bottom: 8px; }
+.field span { color: var(--ink-dim); font-size: 12px; cursor: help; }
+.bar.thin { height: 5px; }
+
+.outcome { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--ink-faint); }
+.outcome b { font-family: var(--mono); color: var(--ink-dim); }
+
+.note.faint { color: var(--ink-faint); font-size: 12px; }
+
+/* ------------------------------------------------------------------ saga */
+
+.saga .era { margin: 0 0 26px; }
+.saga .era header { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 12px; }
+.saga .era h3 { margin: 0 0 3px; color: var(--gold); font-size: 17px; }
+.saga .era-opening {
+  margin: 8px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+  font-style: italic;
+}
+
+.thread { margin: 0 0 16px; padding-left: 11px; border-left: 2px solid var(--line); }
+.thread.major { border-left-color: var(--gold-dim); }
+.thread.minor { opacity: 0.72; }
+
+.thread-head {
+  display: grid;
+  grid-template-columns: auto 1fr 54px;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: lowercase;
+  color: var(--ink-faint);
+}
+.thread-head .bond { color: var(--ink-dim); }
+.thread-head .shapes { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-head .weight {
+  height: 4px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.thread-head .weight i { display: block; height: 100%; background: var(--gold-dim); }
+
+.thread .passage {
+  margin: 0 0 8px;
+  font-size: 14px;
+  line-height: 1.62;
+  color: var(--ink);
+}
+.thread.minor .passage { font-size: 13px; line-height: 1.5; color: var(--ink-dim); }
+.thread .passage.faint { color: var(--ink-dim); }
+.thread-foot { font-size: 11px; }
+.thread-foot .written { color: var(--gold-dim); }

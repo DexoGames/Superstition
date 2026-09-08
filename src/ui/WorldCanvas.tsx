@@ -9,6 +9,14 @@ import { isFinished } from '../sim/economy';
 import { EVENTS, type Agent, type Vec } from '../sim/types';
 import { WORLD_H, WORLD_W } from '../sim/world';
 import { drawFigure } from './Figure';
+import {
+  drawAttention,
+  drawIntent,
+  drawPressure,
+  drawProcessions,
+  drawTerritory,
+} from './Staging';
+import { pulse } from '../sim/pulse';
 
 /** Dry-to-lush endpoints per terrain, so the map reads as a landscape in a mood. */
 const PALETTE: Record<string, [number[], number[]]> = {
@@ -24,9 +32,14 @@ interface Props {
   power: PowerDef | null;
   onInvoke: (pos: Vec) => void;
   onSelect: (agent: Agent | null) => void;
+  /**
+   * A place the side panels want looked at. Mutated rather than passed as state
+   * so that pointing the camera somewhere does not re-render the whole app.
+   */
+  look?: { current: Vec | null };
 }
 
-export function WorldCanvas({ sim, power, onInvoke, onSelect }: Props) {
+export function WorldCanvas({ sim, power, onInvoke, onSelect, look }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const pointer = useRef({ x: 0, y: 0, inside: false });
@@ -71,6 +84,15 @@ export function WorldCanvas({ sim, power, onInvoke, onSelect }: Props) {
       frame = requestAnimationFrame(loop);
       const sim = state.current.sim;
 
+      // Somewhere a panel has asked us to look.
+      if (look?.current) {
+        cam.current.follow = null;
+        cam.current.cx = look.current.x;
+        cam.current.cy = look.current.y;
+        if (cam.current.zoom < 2) cam.current.zoom = 2.2;
+        look.current = null;
+      }
+
       // Keep the camera on whoever is being followed, easing so it does not jerk.
       const followed = cam.current.follow ? sim.agentsById.get(cam.current.follow) : null;
       if (followed?.alive) {
@@ -94,9 +116,10 @@ export function WorldCanvas({ sim, power, onInvoke, onSelect }: Props) {
     };
     frame = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(frame);
-  }, [size]);
+  }, [size, look]);
 
-  const rite = [...sim.religions.values()].find((r) => r.riteState === 'gathering');
+  // The loudest thing happening, said in words, above the map.
+  const headline = pulse(sim)[0] ?? null;
 
   return (
     <div className="canvas-wrap" ref={wrapRef}>
@@ -177,7 +200,16 @@ export function WorldCanvas({ sim, power, onInvoke, onSelect }: Props) {
         }}
       />
 
-      {rite && <div className="rite-banner">{rite.name} are gathering at the high place</div>}
+      {headline && headline.weight > 0.62 && (
+        <div
+          className={`rite-banner ${headline.kind}`}
+          onClick={() => {
+            if (headline.pos && look) look.current = headline.pos;
+          }}
+        >
+          {headline.text}
+        </div>
+      )}
 
       <div className="camera-hint">
         {cam.current.follow
@@ -292,6 +324,9 @@ function draw(
     }
   }
 
+  // Whose ground this is, under everything that stands on it.
+  drawTerritory(ctx, sim, s);
+
   drawStructures(ctx, sim, s);
 
   for (const event of sim.activeEvents) drawEvent(ctx, sim, event, s);
@@ -305,8 +340,13 @@ function draw(
     ctx.stroke();
   }
 
+  // Everything the village is doing as a village, rather than as a scatter of
+  // individuals: who is walking where together, and who is being closed in on.
+  drawProcessions(ctx, sim, s);
   drawGroups(ctx, sim, s);
   drawLinks(ctx, sim, s);
+  drawPressure(ctx, sim, s);
+  drawIntent(ctx, sim, s, cam.zoom, cam.follow);
 
   // --- people
   for (const agent of sim.agents) {
@@ -357,6 +397,7 @@ function draw(
 
   drawHeads(ctx, sim, s);
   drawLabels(ctx, sim, s);
+  drawAttention(ctx, sim, s, loudest(sim));
   drawSpeech(ctx, sim, s);
 
   ctx.restore();
@@ -370,6 +411,12 @@ function draw(
     ctx.stroke();
     ctx.setLineDash([]);
   }
+}
+
+/** Where the most significant thing on the map is, if there is one. */
+function loudest(sim: Simulation): Vec | null {
+  const top = pulse(sim)[0];
+  return top && top.weight > 0.6 ? top.pos : null;
 }
 
 // ------------------------------------------------------------- structures
@@ -699,8 +746,11 @@ function drawLinks(ctx: CanvasRenderingContext2D, sim: Simulation, s: number): v
   for (const link of sim.links) {
     const age = (sim.tick - link.born) / 30;
     if (age > 1) continue;
-    ctx.strokeStyle = hexAlpha(link.colour, (1 - age) * 0.85);
-    ctx.lineWidth = link.kind === 'convert' ? 1.1 : 1.6;
+    // Weight comes from how loud the exchange actually was, not from what kind
+    // of exchange it is called - a muttered disagreement and a stand-up row are
+    // the same kind of line at different thicknesses.
+    ctx.strokeStyle = hexAlpha(link.colour, (1 - age) * (0.45 + link.heat * 0.55));
+    ctx.lineWidth = 0.8 + link.heat * 2.4;
     ctx.setLineDash(link.kind === 'convert' ? [] : [3, 3]);
     ctx.beginPath();
     ctx.moveTo(link.from.x * s, link.from.y * s);
@@ -730,12 +780,13 @@ function drawSpeech(
   const placed: { x: number; y: number; w: number }[] = [];
 
   for (const agent of sim.agents) {
-    if (!agent.alive || !agent.says || placed.length >= 5) continue;
+    if (!agent.alive || !agent.says || placed.length >= 4) continue;
     const text = agent.says.text;
     const w = ctx.measureText(text).width + 10;
     const x = agent.pos.x * s - w / 2;
     const y = agent.pos.y * s - s * 1.5;
-    if (placed.some((p) => Math.abs(p.y - y) < 20 && x < p.x + p.w + 6 && p.x < x + w + 6)) continue;
+    // Generous, because a wall of overlapping speech is worse than fewer voices.
+    if (placed.some((p) => Math.abs(p.y - y) < 30 && x < p.x + p.w + 10 && p.x < x + w + 10)) continue;
     placed.push({ x, y, w });
 
     ctx.fillStyle = 'rgba(14,16,20,0.88)';

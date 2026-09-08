@@ -10,13 +10,14 @@ import { AgentInspector } from './ui/AgentInspector';
 import { Chronicle, formatTick } from './ui/Chronicle';
 import { SignsPanel } from './ui/SignsPanel';
 import { SagaPanel } from './ui/SagaPanel';
+import { NowPanel } from './ui/NowPanel';
 import { CovenantPanel } from './ui/CovenantPanel';
 import { progressOf } from './sim/game';
 
 const SPEEDS = [0, 3, 10, 30, 90];
 const SPEED_LABEL = ['❙❙', '½×', '1×', '3×', '9×'];
 
-type Tab = 'covenant' | 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
+type Tab = 'now' | 'covenant' | 'faiths' | 'soul' | 'saga' | 'chronicle' | 'signs';
 
 export default function App() {
   const sim = useMemo(() => new Simulation(), []);
@@ -26,7 +27,10 @@ export default function App() {
   const version = useSyncExternalStore(sim.subscribe, sim.getVersion);
   const [speed, setSpeed] = useState(2);
   const [power, setPower] = useState<PowerDef | null>(null);
-  const [tab, setTab] = useState<Tab>('faiths');
+  const [tab, setTab] = useState<Tab>('now');
+  // A one-slot channel for "look at this", so pointing the camera somewhere from
+  // a panel does not re-render the world.
+  const look = useRef<{ x: number; y: number } | null>(null);
 
   // Simulation clock, decoupled from rendering. The canvas draws whenever the
   // browser paints; the sim advances by wall time regardless.
@@ -142,6 +146,7 @@ export default function App() {
 
         <WorldCanvas
           sim={sim}
+          look={look}
           power={power}
           onInvoke={(pos) => {
             if (!power) return;
@@ -164,6 +169,7 @@ export default function App() {
         <div className="tabs">
           {(
             [
+              ['now', 'Now'],
               ['covenant', 'You'],
               ['faiths', 'Faiths'],
               ['soul', 'Soul'],
@@ -178,6 +184,19 @@ export default function App() {
           ))}
         </div>
 
+        {tab === 'now' && (
+          <NowPanel
+            sim={sim}
+            onLook={(pos) => {
+              look.current = pos;
+            }}
+            onSelect={(id) => {
+              sim.selectedId = id;
+              setTab('soul');
+              sim.bump();
+            }}
+          />
+        )}
         {tab === 'covenant' && (
           <CovenantPanel
             sim={sim}
@@ -198,7 +217,16 @@ export default function App() {
           />
         )}
         {tab === 'soul' && <AgentInspector sim={sim} agent={sim.selected} />}
-        {tab === 'saga' && <SagaPanel sim={sim} />}
+        {tab === 'saga' && (
+          <SagaPanel
+            sim={sim}
+            onSelect={(id) => {
+              sim.selectedId = id;
+              setTab('soul');
+              sim.bump();
+            }}
+          />
+        )}
         {tab === 'chronicle' && <Chronicle sim={sim} />}
         {tab === 'signs' && <SignsPanel sim={sim} llm={llmRef.current} />}
       </div>

@@ -1,19 +1,19 @@
 import { Rng, clamp01, dist, nextId, resetIds } from './rng';
 import { regionName as regionNameOf, regionAt, daylight, isNight } from './context';
 import { activitiesIn } from './terms';
-import { updateEconomy, makeStructure } from './economy';
+import { updateEconomy, makeStructure, warmthAt } from './economy';
 import { World } from './world';
 import { initialWeather, rollNaturalEvent, stepWeather } from './weather';
 import { FAVOUR_REGEN, MAX_FAVOUR, POWER_BY_ID, type PowerId } from './powers';
 import { ACTIVITIES } from './activities';
-import { makeAgent, updateAgent } from './agent';
+import { makeAgent, perform, updateAgent } from './agent';
 import { LlmLayer } from './llm';
 import {
+  adopt,
   beliefClause,
   beliefText,
   maybeFuse,
   maybeProtective,
-  converse,
   decayBeliefs,
   makeBelief,
   perceiveEvent,
@@ -23,7 +23,18 @@ import {
 import { ensureDeity, euhemerise, updateFaiths, updateRites } from './religion';
 import { record, sift } from './story';
 import { newGame, updateGame, type GameState, type Mode } from './game';
-import { argue, coolOff, quarrels, witnessTransgression, avoids } from './conflict';
+import { coolOff } from './conflict';
+import { applyEffects, type Effect } from './effects';
+import {
+  COOLDOWN,
+  REACH,
+  WITNESS_REACH,
+  drawnIn,
+  meet,
+  reckoning,
+  type EncounterCtx,
+} from './interaction';
+import { readMeeting } from './reading';
 import {
   decoyStruck,
   structureDescription,
@@ -133,8 +144,15 @@ export class Simulation {
   hardshipBaseline = 0.2;
   crisisSince: number | null = null;
   recentDeaths = 0;
-  /** So a village cannot turn on somebody twice in a week. */
+  /**
+   * When blood was last shed here. Not a cooldown any more - it feeds the
+   * `sated` term of the encounter field, which decays rather than switching.
+   */
   lastKilling = -9999;
+  /** How many have been killed by the others. Watched by the tests. */
+  killings = 0;
+  /** Set by spreadBelief so a meeting can be read after its effects have landed. */
+  private lastAdopted: Belief | null = null;
 
   /** The game layer, or an idle one in Observe mode. */
   game: GameState = newGame('observe');
@@ -237,7 +255,8 @@ export class Simulation {
       if (agent.health <= 0) this.kill(agent);
     }
 
-    this.socialPass();
+    this.encounterPass();
+    this.pressurePass();
     updateRites(this);
 
     if (this.tick % FAITH_INTERVAL === 0) updateFaiths(this);
@@ -360,24 +379,6 @@ export class Simulation {
     agent.news = { beliefId: belief.id, told: [], until: this.tick + 420 };
     agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + 200 };
     this.note('belief', `${agent.name} goes looking for someone to tell.`);
-  }
-
-  /** Result of an evangelist actually reaching someone. */
-  tellNews(speaker: Agent, listener: Agent, spread: Belief | null): void {
-    this.links.push({
-      from: { ...speaker.pos },
-      to: { ...listener.pos },
-      born: this.tick,
-      colour: spread ? '#d9a441' : '#5c6672',
-      kind: 'news',
-    });
-    if (!spread) {
-      this.note('belief', `${speaker.name} tells ${listener.name}, who is unmoved.`);
-      return;
-    }
-    const line = this.beliefLine(spread);
-    listener.says = { text: truncate(line, 74), until: this.tick + 160 };
-    this.note('belief', `${speaker.name} reaches ${listener.name}, breathless: ${line}`);
   }
 
   // -------------------------------------------------------------- rendering
@@ -617,7 +618,12 @@ export class Simulation {
     if (!agent.alive) return;
     agent.alive = false;
     agent.says = null;
+    agent.pressure = 0;
     this.recentDeaths += 1;
+    if (cause === 'mob') {
+      this.lastKilling = this.tick;
+      this.killings += 1;
+    }
     this.note(
       'life',
       cause === 'struck'
@@ -685,49 +691,205 @@ export class Simulation {
     this.emit('birth', child.pos, 4, 0.7, false, child.id);
   }
 
-  private socialPass(): void {
-    const living = this.agents.filter((a) => a.alive);
-    // A handful of encounters per tick keeps gossip flowing without making the
-    // whole village talk to itself at once.
-    const encounters = Math.max(1, Math.floor(living.length / 6));
-    for (let i = 0; i < encounters; i++) {
-      const speaker = living[this.rng.int(living.length)];
-      if (!speaker || this.tick - speaker.lastConverse < 30) continue;
-      const listener = this.rng.weighted(
-        living.filter(
-          (a) => a.id !== speaker.id && dist(a.pos, speaker.pos) < 4 && !avoids(a, speaker),
-        ),
-        (a) => 1 + a.traits.conformity,
-      );
-      if (!listener) continue;
-      const dispute = quarrels(speaker, listener);
-      if (dispute.length) {
-        argue(this, speaker, listener, this.rng.pick(dispute));
-        continue;
-      }
+  /**
+   * The village as a proximity field.
+   *
+   * Everybody near enough to anybody is a candidate every tick; a per-person
+   * cooldown, not a sampling rate, is what keeps the place from talking to
+   * itself continuously. The change matters because it makes group size and
+   * density genuine inputs: a pair alone and a pair in the middle of a crowd are
+   * now two points in the same continuous space, which is what lets a crowd do
+   * things a pair cannot without anything having a concept of a crowd.
+   */
+  private encounterPass(): void {
+    const living = this.living;
+    const ctx = this.encounterCtx();
 
-      const spread = converse(this.ctx, speaker, listener);
-      if (spread) {
-        const line = this.beliefLine(spread);
-        listener.says = { text: truncate(line, 74), until: this.tick + 160 };
-        this.links.push({
-          from: { ...speaker.pos },
-          to: { ...listener.pos },
-          born: this.tick,
-          colour: '#8fb3d9',
-          kind: 'convert',
-        });
-        this.note('belief', `${speaker.name} convinces ${listener.name}: ${line}`);
-        record(this, 'conversion', {
-          actor: speaker.id,
-          actorName: speaker.name,
-          subject: listener.id,
-          subjectName: listener.name,
-          lineage: spread.lineage,
-          detail: `${speaker.name} brought ${listener.name} round.`,
-        });
+    for (let i = 0; i < living.length; i++) {
+      const a = living[i];
+      if (this.tick - a.lastConverse < COOLDOWN) continue;
+
+      // Whoever is nearest and also free. Taking the first match in list order
+      // would quietly favour whoever happens to be early in the array.
+      let partner: Agent | null = null;
+      let apart = REACH;
+      for (let j = i + 1; j < living.length; j++) {
+        const b = living[j];
+        if (this.tick - b.lastConverse < COOLDOWN) continue;
+        const d = dist(a.pos, b.pos);
+        if (d > apart) continue;
+        apart = d;
+        partner = b;
+      }
+      if (!partner) continue;
+
+      // One encounter each per tick. The rest of the village is still there.
+      a.lastConverse = this.tick;
+      partner.lastConverse = this.tick;
+      this.resolveMeeting(a, partner, ctx);
+    }
+  }
+
+  /** Who else is close enough to be part of it. */
+  private witnesses(a: Agent, b: Agent): Agent[] {
+    const out: Agent[] = [];
+    for (const other of this.agents) {
+      if (!other.alive || other.id === a.id || other.id === b.id) continue;
+      if (dist(other.pos, a.pos) < WITNESS_REACH || dist(other.pos, b.pos) < WITNESS_REACH) {
+        out.push(other);
       }
     }
+    return out;
+  }
+
+  /**
+   * One encounter, start to finish: the field both ways, the result both ways,
+   * the effects applied, and only then a reading of what it was.
+   *
+   * The ordering is the point. Nothing knows what kind of meeting this is until
+   * after it has happened, and what it gets called cannot change what it did.
+   */
+  resolveMeeting(a: Agent, b: Agent, given?: EncounterCtx): void {
+    const ctx = given ?? this.encounterCtx();
+    const near = this.witnesses(a, b);
+    const { effects, meeting } = meet(ctx, a, b, near);
+
+    this.lastAdopted = null;
+    applyEffects(this, effects);
+    const spread = this.takeAdopted();
+
+    const report = readMeeting(meeting, Boolean(spread), (belief) => this.beliefClause(belief));
+
+    // Kept on both of them for the inspector. Written after the fact, read by
+    // nothing but the panels.
+    const stamp = (self: Agent, other: Agent, half: typeof meeting.forward) => {
+      self.lastMeeting = {
+        withId: other.id,
+        withName: other.name,
+        tick: this.tick,
+        field: half.field,
+        exchange: half.exchange,
+        reading: report.reading,
+      };
+    };
+    stamp(a, b, meeting.forward);
+    stamp(b, a, meeting.reverse);
+
+    if (report.weight > 0.12) {
+      this.links.push({
+        from: { ...a.pos },
+        to: { ...b.pos },
+        born: this.tick,
+        colour: report.colour,
+        kind: report.kind,
+        heat: meeting.heat,
+      });
+    }
+
+    if (spread) {
+      const listener = spread.originId === a.id ? b : a;
+      listener.says = { text: truncate(this.beliefLine(spread), 74), until: this.tick + 160 };
+    }
+    if (report.text) this.note(report.noteKind, report.text);
+    if (report.story) {
+      record(this, report.story.kind, {
+        actor: a.id,
+        actorName: a.name,
+        subject: b.id,
+        subjectName: b.name,
+        lineage: spread?.lineage ?? meeting.forward.offer?.lineage,
+        title: report.story.title,
+        detail: report.story.detail,
+      });
+    }
+  }
+
+  /**
+   * What accumulated collective pressure comes to.
+   *
+   * There is no condition here and no cooldown; `pressure` is the sum of every
+   * nearby Vesk's contribution, decaying each tick, and `reckoning` applies a
+   * very steep curve to it. See the note in interaction.ts - this is the one
+   * place where a hard gate was traded for the shape of a function, and the
+   * killing-frequency check in the test suite is what watches it.
+   */
+  private pressurePass(): void {
+    const ctx = this.encounterCtx();
+    for (const agent of this.living) {
+      if (agent.pressure < 0.25) continue;
+      const crowd = this.living.filter(
+        (other) => other.id !== agent.id && dist(other.pos, agent.pos) < WITNESS_REACH,
+      );
+      const effects = reckoning(ctx, agent, crowd);
+      if (!effects.length) continue;
+      // The ones who actually bore it, not everybody who happened to be nearby.
+      const hands = crowd.filter((c) => (c.grudges[agent.id] ?? 0) > 0.4).length;
+      this.note('schism', `${hands} of them decide it is ${agent.name}'s doing.`);
+      record(this, 'mob', {
+        actor: agent.id,
+        actorName: agent.name,
+        title: `What was done to ${agent.name}`,
+        detail:
+          `${hands} of them had been standing closer round ${agent.name} every day, ` +
+          `and in the end they killed ${agent.name} for it.`,
+      });
+      applyEffects(this, effects);
+    }
+  }
+
+  // ------------------------------------------------------------- seams
+
+  /** Every act funnels through agent.ts; this is the reducer's way in. */
+  perform(agent: Agent, activity: ActivityId, deliberate: boolean): void {
+    perform(this, agent, activity, deliberate);
+  }
+
+  /** Who falls in with somebody who has just started doing something. */
+  drawIn(agent: Agent, activity: ActivityId): { joiners: Agent[]; effects: Effect[] } {
+    const nearby: Agent[] = [];
+    for (const other of this.agents) {
+      if (!other.alive || other.id === agent.id) continue;
+      if (dist(other.pos, agent.pos) > 3.5) continue;
+      nearby.push(other);
+    }
+    if (!nearby.length) return { joiners: [], effects: [] };
+    return drawnIn(this.encounterCtx(), agent, activity, nearby);
+  }
+
+  /** An idea actually passing over. The structural side of it lives in beliefs.ts. */
+  spreadBelief(from: Agent, to: Agent, belief: Belief, heat: number): void {
+    const copy = adopt(this.beliefContext(), from, to, belief);
+    if (!copy) return;
+    this.lastAdopted = copy;
+    if (heat > 0.5) to.feel = { kind: 'epiphany', until: this.tick + 90 };
+  }
+
+  private takeAdopted(): Belief | null {
+    const taken = this.lastAdopted;
+    this.lastAdopted = null;
+    return taken;
+  }
+
+  warmthAt(agent: Agent): number {
+    return warmthAt(this, agent);
+  }
+
+  encounterCtx(): EncounterCtx {
+    return {
+      tick: this.tick,
+      rng: this.rng,
+      params: this.params,
+      duress: clamp01(
+        (this.hardship - this.hardshipBaseline) / Math.max(0.15, this.hardshipBaseline),
+      ),
+      population: this.living.length,
+      sinceKilling: this.tick - this.lastKilling,
+      isProphet: (id) => {
+        for (const r of this.religions.values()) if (r.prophetId === id) return true;
+        return false;
+      },
+      sameFaith: (a, b) => Boolean(a.religionId) && a.religionId === b.religionId,
+    };
   }
 
   // ----------------------------------------------------------- doctrine/LLM
@@ -872,11 +1034,6 @@ export class Simulation {
 
   private deityNameFor(belief: Belief): string | null {
     return belief.deityId ? this.deities.get(belief.deityId)?.name ?? null : null;
-  }
-
-  /** Somebody broke a prohibition in the open; whoever holds it takes offence. */
-  witnessTransgression(transgressor: Agent, activity: ActivityId): void {
-    witnessTransgression(this, transgressor, activity);
   }
 
   /** Public so conflict.ts can end a life without reaching into internals. */

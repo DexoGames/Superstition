@@ -66,6 +66,21 @@ gets animation for free, so nothing here is art that has to be redrawn.
   swell, and thin out, dragging their rain and their shadow across the ground. It can be raining on
   the fields and dry at the seep.
 
+And because a village that only *has* things in it is not the same as a village that is visibly
+*doing* something, there is a layer above the objects:
+
+- **Ground belongs to whoever walks it.** Each faith stains the map faintly wherever its members
+  actually spend their time. When a congregation splits you watch two soft patches pull apart
+  before either has a name for what has happened.
+- **Three or more heading for the same place is a procession**, drawn as convergence lines and a
+  breathing marker on the destination. A congregation walking to a hill used to look like a
+  scatter of figures wandering off.
+- **A village closing in on somebody is visible while it is happening**, not after. Collective
+  pressure is a real accumulating quantity, and it is drawn as a tightening ring with lines leaning
+  in from everyone contributing to it.
+- **A headline above the map** says the loudest true thing in one sentence, and clicking it takes
+  you there.
+
 ## The argument
 
 Nothing about the religion is scripted. There is no "form a cult" function waiting for a trigger.
@@ -187,14 +202,46 @@ faith enters a crisis and doctrine comes loose. You control hardship, so a droug
 theological instrument — in testing, a creed sitting at 1.00 entrenchment fell to 0.35 under
 sustained blight.
 
-## Conflict
+## One encounter function
 
-Two Vesk can hold *chanting brings rain* and *chanting draws lightning*. When they meet they
-**argue** rather than gossip: both lose mood, the loser's conviction takes a knock, a grudge is
-left behind, and grudges make them avoid each other and refuse each other's rites. Where hostility
-is high **and** the village is in crisis **and** something provokes it, a mob can kill — gated
-behind all three, with a cooldown and a minimum village size — and it entrenches whatever the
-victim was denying, which is the grimly accurate part.
+There is no code path for having an argument. There is no code path for gossip, for joining in
+with a rite, for taking offence at a broken rule, or for a village turning on somebody. There used
+to be five, each reached by its own eligibility check — which meant the interesting question,
+*which of those is this?*, had been answered before any of the actual numbers were looked at.
+
+Now two Vesk standing near each other produce a **field**: what they share, what they cannot both
+be right about, how sure each is, how novel it is to the other, who is watching, whose side the
+watchers are on, how much ill feeling is already in the air, how badly the village is doing. One
+branch-free function turns that into a **result**: how much of the idea passed over, how much
+conviction gave way, how much each dug in, how much offence was taken, how much warmth, how much
+the other was drawn to join in, how much of the crowd's weight came down on one of them. It is
+evaluated in both directions, which is how the winner of an argument stopped needing to be chosen
+— whoever conceded more lost it.
+
+Everything the five old paths did is a region of that output space:
+
+| | inputs | comes out as |
+|---|---|---|
+| gossip | nothing to disagree about, they have not heard it | an idea passes |
+| agreement | nothing to disagree about, they already hold it | both get surer |
+| an argument | flat contradiction, both certain | both concede a little, both take offence |
+| **a conversion** | flat contradiction, certainty lopsided | ground given **and** the idea taken — a thing the old separate `argue` could not produce at all |
+| a rule broken | the contradiction is what they were seen doing | offence, no idea passes |
+| a rite joined | nothing to disagree about, high standing | others fall in |
+| a killing | ill will everywhere, hard times, a crowd | crowd weight, summed, in the far tail |
+
+Naming what happened is a separate module that runs *afterwards*, purely so the chronicle has a
+sentence — the same discipline the story sifter keeps, and for the same reason. Two encounters
+either side of the line between "an argument" and "somebody faced down" were produced by the same
+arithmetic and differ only in degree.
+
+**On violence.** It used to be gated behind three simultaneous conditions. Those are now
+continuous terms — hardship, crowd size, how much a village this size can spare a person, and a
+decaying memory of the last killing — and rarity is a property of the shape of the curve rather
+than of a rule: a crowd's contributions are summed into a `pressure` that decays every tick, and
+the response to it is a ninth power. An ordinary quarrel, an unpopular person, even a genuinely
+hated one in good times, comes to nothing. This is the one place where a deliberate hard boundary
+was traded for a curve, so the test suite watches the killing rate empirically instead.
 
 ## Story sifting
 
@@ -202,7 +249,20 @@ Underneath the chronicle is a structured log, and ten declarative patterns run o
 episodes with a shape: *martyr*, *vindication*, *false prophet*, *heresy*, *apostasy*, *the long
 silence*, *ground closed*, *the decoy answered*, *apotheosis*, *feud*. Matches are scored on
 people, time span, whether your hand was in it, and how recently that shape was used; the best per
-pass becomes an entry in the **Saga**, told once and never repeated. Unedited, with no API key:
+pass becomes an entry in the **Saga**, told once and never repeated.
+
+The Saga is then assembled into a history rather than a stack. Each episode is given a **cultural
+weight** measured against the village *as it stands now* — is the rule still kept, is the faith
+still alive, does the ground still get walked around, is the name still said — so an episode can
+become more important years after it happened, and the order changes as the village changes its
+mind about what mattered. Episodes sharing a lead, an idea, a place or a faith are told as one
+**thread**, joined by connective tissue drawn from what they actually share (a merely shared
+bystander is deliberately not a connection). The whole is cut into **eras** at the moments the
+culture turned — a faith founded, a congregation split, somebody killed, a name outliving its
+owner — each opened with a sentence about what the village was then. All of it works with no API
+key; where Claude has written a passage it is used in place of the procedural one.
+
+Unedited, with no API key:
 
 > **Beel snapped a stick in two in front of everyone, which was forbidden. A day later Beel was
 > dead. Nobody has broken that rule since.**
@@ -215,9 +275,13 @@ pass becomes an entry in the **Saga**, told once and never repeated. Unedited, w
 - Pick a power, click the map. Keys `1`–`9`, `Esc` to cancel, `Space` to pause. Speeds run from ½×
   so you can actually follow one Vesk through a day.
 - **Favour** regenerates per tick, so fast-forwarding does not hand out free miracles.
+- **Now** is the live feed: who is walking where, who cannot keep something to themselves, who the
+  village has started standing too close to, and who has done their part and is watching the sky.
+  Every line points somewhere on the map; click it and the camera goes there.
 - Click anyone to read them: needs including brack and vigour, temperament, habits, influence,
   veneration, and every rule they hold with its confidence, hit/miss tally and reinforcement
-  history.
+  history — **and the actual scores they used to pick what they are doing**, plus the input vector
+  of their last encounter and where it landed. Nothing about the reasoning is hidden.
 - **Faiths** gives each god its origin story, its age, what is done about it, how many say its
   name, and which other gods it is spoken of alongside.
 - **Signs** shows which god they think you are. The "pleases you" and "angers you" lists routinely
@@ -256,7 +320,7 @@ npm test
 npm run build
 ```
 
-66 checks, each asserting a mechanism is load-bearing rather than decorative. Among them: that
+81 checks, each asserting a mechanism is load-bearing rather than decorative. Among them: that
 composed terms match by their composition (a sequence is not satisfied backwards; a qualified rite
 needs its circumstance on the same occasion); that compound ideas arise unprompted across seeds;
 that nothing happening confirms a protective rite and the disaster arriving refutes it; that a
@@ -279,19 +343,39 @@ src/sim/
   religion.ts    gods, syncretism, congregations, prophets, rites, schism,
                  veneration, euhemerisation, entrenchment
   structures.ts  the four kinds of place belief builds
-  conflict.ts    contradiction, argument, grudges, violence
+  conflict.ts    contradiction and grudges, as predicates
+  interaction.ts ★ the one encounter function: the continuous field, the result,
+                 and everything the five old dispatch paths used to do
+  actions.ts     ★ every action as a value - score, target, per-tick effect - in
+                 one table that is a mapped type over ActionKind
+  effects.ts     what changed, as data; one reducer applies it
+  reading.ts     naming an encounter after the fact, for the chronicle only
+  pulse.ts       the significant present: what is going on right now
   story.ts       structured log, ten patterns, scoring, the saga
+  saga.ts        cultural weight, threads, eras, and the prose that joins them
   game.ts        commandments, godhood, and the Observe/Covenant modes
   sigil.ts       deterministic procedural marks for gods and ideas
   weather.ts     drifting cells; rain and cloud that are somewhere
-  agent.ts       needs, committed work, a daily routine, dread weighed against need
-  sim.ts         tick loop, events, god powers, hardship and crisis
+  agent.ts       the turn: upkeep, choose, move, do — and perform(), the one funnel
+  sim.ts         tick loop, the encounter pass, events, god powers, hardship and crisis
   llm.ts         the Claude layer, queued and budgeted
 src/ui/
   Figure.ts      procedurally animated Vesk; one pose row per activity
+  Staging.ts     what the village is doing as a village: territory, processions,
+                 a crowd closing in, what somebody is walking towards and why
   WorldCanvas.tsx  camera, figures, icons, sigils, lighting, buildings, labels
+  NowPanel.tsx   the live feed, and the whole village's current business
+  SagaPanel.tsx  the history: eras, threads, weight
 ```
 
 TypeScript, React, and a canvas. No engine, no state library, no dependencies beyond React — the
 noise, the RNG, the names, the story patterns, the sigils and every pixel of the rendering are in
 the repo.
+
+## Changing it
+
+Before editing, read [`map/CLAUDE.md`](map/CLAUDE.md) — a walkable map of what the nouns are, how
+they move, and what else moves if you touch one. Start at
+[`map/effects/CONTEXT.md`](map/effects/CONTEXT.md), which names the two or three cards worth
+opening for the change in front of you, and states three coupling facts that are invisible from
+the code itself.

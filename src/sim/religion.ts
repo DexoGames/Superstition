@@ -360,6 +360,7 @@ function foundReligion(
     );
     sim.recordStory('faith_founded', {
       religionId: religion.id,
+      title: religion.name,
       detail: `${members.length} of them started keeping the same rule together, and called it ${religion.name}.`,
     });
   }
@@ -381,6 +382,7 @@ function refreshReligion(sim: Simulation, religion: Religion): void {
     sim.note('faith', `${religion.name} is not kept by anyone now. The rite is forgotten.`);
     sim.recordStory('faith_lost', {
       religionId: religion.id,
+      title: religion.name,
       detail: `${religion.name} was not kept by anyone any more, and the rite was forgotten.`,
     });
     return;
