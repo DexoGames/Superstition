@@ -3,53 +3,48 @@ type: object
 cluster: belief
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree
 entity: src/sim/types.ts
 ---
 
 # Hunch
 
-A suspicion that is not a belief yet. The single most important change to how these people think.
+A suspicion that is not a belief yet: a running contingency table for one cue → outcome pairing.
 
 ## Why this shape
 
-Attribution used to be a lottery: an event happened, every reading of the last few minutes was weighted, `rng.weighted` drew one, and a fully-formed conviction appeared. Two consequences, both bad. The *content* of belief was random and the *process* was identical every run - high-variance content on a zero-variance procedure, which is exactly what "too random, and yet samey" describes. And nothing accumulated: a drought that ruined the same field five summers running produced five independent draws rather than one hardening certainty about that field, so the world's actual history barely shaped what anybody believed.
+Every reading of every event deposits weight; hunches decay over weeks; a belief crystallises only when one has been noticed on two separate occasions and its strength stands out. Coincidence fades, repetition convinces.
 
-Now every reading of every event deposits weight on a hunch; hunches decay over weeks; a belief crystallises only when one has accumulated enough **and** has been fed by more than one occasion. Coincidence fades, repetition convinces.
+**Attention is narrow, and forgetting runs on rehearsal.** One occasion deposits on at most `3 + round(imagination·3)` readings (`attended`): the ones that stand out, not the whole field. And a hunch that nothing has fed for `5·noticed^1.35` days is dropped outright (`STALE`, `decayHunches(agent, tick)`), however heavy its first deposit. Before this the ledger sat at its 80 cap with single coincidences; it now averages about 30 at day 40.
 
-**Novelty still decides, but it decides differently.** It used to pick which ticket won. It now sets how much a coincidence is *worth to you*, through `plausibility` (`beliefs.ts:529`), which scales the whole deposit by how good the best available reading actually was. That is the load-bearing subtlety: shares are taken against the strongest reading so a busy morning is not worth more than a quiet one, and without the second factor that normalisation silently cancels the entire novelty model - veteran and novice convince in the same two coincidences.
+**Hearsay is marked.** `Hunch.told` lists the distinct people who said it; see [transmission](../../processes/transmission.md).
 
-**Three numbers are wedged against each other** and cannot be tuned independently (`beliefs.ts:560`-`:585`):
+**Hits are not the whole ledger.** A hunch also keeps `misses` (the cue was done and the outcome did not follow — cell B) and `stray` (the outcome came with the cue absent — cell C). `hunchStrength` (`beliefs.ts:1450`) discounts both, by `missBias = 0.2 + skepticism·0.5` and `strayBias = 0.06 + skepticism·0.22`: the credulous barely notice misses, the sceptical do. Misses and strays decay faster than hits — forgotten first.
 
-| | |
-|---|---|
-| `HUNCH_HALFLIFE` 45 days | sets the level sustained suspicion plateaus at |
-| `CONVICTION` 3.0 | must sit *under* that plateau or villages believe nothing at all |
-| the deposit gain, 40 | must be low enough that one occasion cannot clear the threshold |
+**Misses need watching.** When a cue happens on a new bout and its hunch is heavy enough (`WATCH_FLOOR`), `watchFor` (`beliefs.ts:609`) puts a [Watch](#shape) on `Agent.watching`; if the window passes without the outcome, `resolveExpectations` (`:638`) records a miss.
 
-Set the threshold above the plateau and most villages go their whole existence with an empty pantheon. Set it low enough that a single deposit clears it and the "noticed at least twice" floor becomes the only thing deciding anything, flattening novelty, scepticism and plausibility into the same two coincidences for everyone.
+**Noticed counts occasions, not deposits.** Several readings of one event, or several events in one tick, notice once (`deposit` `beliefs.ts:1457`).
+
+**Episodes are the evidence.** Each occasion that fed the hunch keeps an `Evidence` (up to five): when, which bout, what part of day, what was done that day in order. These become the belief's evidence trail.
 
 ## Shape
 
-- `key` (term + outcome + mode), `subject`, `outcome`, `mode`, `weight`, `noticed`, `firstTick`, `lastTick`.
-- `deposit` (`beliefs.ts:599`) adds evidence; `crystallise` (`:648`) turns the heaviest into a `Belief`; `decayHunches` (`:723`) fades them on a sweep every eighth of a day.
-- Capped at `MAX_HUNCHES` 80, evicting the lightest.
-
-Citations: `src/sim/types.ts:186`, `src/sim/beliefs.ts:498`, `:604`, `:648`, `:723`
+- `key`, `subject`, `outcome`, `mode` (`do` | `avoid` | `prevent`), `weight`, `noticed`, `misses`, `stray`, `firstTick`, `lastTick`, `episodes: Evidence[]` — `types.ts:323`.
+- `Watch { key, outcome, mode, until }` — `types.ts:351`.
+- Constants `beliefs.ts:1419`-`:1433`: `HUNCH_HALFLIFE` 45 d, `STANDOUT`, `FLOOR`, `BUDGET`, `ONE_TRIAL_FLOOR`, `MAX_HUNCHES` 80.
 
 ## Connected to
 
-- **owns:** nothing. Held by value on `Agent.hunches`.
-- **owned-by:** [Agent](../agent/agent.md).
+- **owned-by:** [Agent](../agent/agent.md) (`hunches`, `watching`).
 - **joins:** [Term](term.md) as its subject, [Belief](belief.md) as what it becomes.
-- **looks-like-but-is-not:** a low-confidence `Belief`. A belief with confidence 0.1 is something they hold and act on weakly; a hunch is something they have *not said out loud* and which drives no behaviour at all.
+- **looks-like-but-is-not:** a low-confidence `Belief`. A hunch drives no behaviour and is never said aloud.
 
 ## If you change this
 
-- **Hits:** whether any belief ever forms. Judge on 8-16 seeds over at least 40 days, and check *both* that convictions appear and that the novelty asymmetry survives - the two pull in opposite directions and it is easy to fix one by destroying the other.
-- **Does not hit:** [transmission](../../processes/transmission.md). A belief that has crystallised spreads by the ordinary encounter machinery; hunches are private and never pass between heads.
+- **Hits:** whether and how fast beliefs form. Judge on ≥6 seeds × 40 days and check the scripted hunt-twice scenario in `test/mechanisms.ts` still names the count.
+- **Does not hit:** [transmission](../../processes/transmission.md); hunches never pass between heads.
 
 ## See
 
 - Process: [attribution](../../processes/attribution.md)
-- Source: `src/sim/beliefs.ts:560`
+- Source: `src/sim/beliefs.ts:1450`, `:1457`, `:1509`, `:1692`

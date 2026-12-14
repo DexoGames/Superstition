@@ -51,21 +51,40 @@ means catching them doing the right thing at the right time of day.
 ## Watching
 
 Every Vesk is a figure that animates by what it is doing — swinging an axe, stooping to sow,
-staggering under timber, lying down to sleep, kneeling, dancing. Each activity declares a pose and
-gets animation for free, so nothing here is art that has to be redrawn.
+staggering under timber, stalking low with a spear, hunched at the shore with a line out, lying
+down to sleep, kneeling, dancing. Each activity declares a pose and gets animation for free, so
+nothing here is art that has to be redrawn.
+
+**What they believe is meant to be readable from what they do**, not from a sentence over their
+head. What a state of mind does to the body is layered over the act:
+
+| You see | It means |
+|---|---|
+| a Vesk stops mid-stride, rocks back with hands up, turns round; the act they set off for hangs over them struck through, with `✕` | they will not do it — it is the second hunt today, or the wrong part of the day, or the wrong ground |
+| a row of beads under the act glyph, filling one by one, then `›` and the work | a rite before the work: *clap, clap, clap, then out after game* — you can count along |
+| a still figure with its face up and a faint broken line rising from its head, `⌃` | they have done their part and are watching the sky for the answer |
+| a figure that cannot keep still, glancing about, `≀` | something they always do has not been done today |
+| one leaning in with an arm out, `‼`, and a short hard red arrow to another | they saw a rule broken and rounded on whoever broke it — nothing need be said for the other to stop |
+| a faint dotted line from one Vesk to another | somebody quietly doing what they watched somebody else do |
 
 - **Scroll to zoom, drag to pan, click somebody to follow them.** A followed Vesk keeps a soft
   light on them so the dark cannot swallow them. Double-click to pull back.
 - An **icon over every head** shows the current act, bright if they hold a belief about it and dim
   if it is only fidgeting. Emotion marks layer on: `!` fear, `✦` an idea arriving, `?` a belief
-  that just failed, `≠` an argument in progress, a dashed ring for somebody who has lost the
-  thread.
+  that just failed, `≠` an argument in progress, and the four above — `✕` `⌃` `≀` `‼` — plus a
+  dashed ring for somebody who has lost the thread. The numbers behind what they chose only appear
+  over the one you are following, until you are right in among them.
 - Every god and every idea has a **procedural sigil** hashed from its id, drawn on the cairns that
   serve it, above the heads of the Vesk thinking about it, and on its card in the panels — so you
   can see two of them across the map dwelling on the same god without reading a word.
-- The **day turns**. The map dims through evening, houses and fires burn holes in the dark, and
-  they come home. A lightning strike among sleeping Vesk at three in the morning is a categorically
+- The **day turns**, in six parts — dawn, morning, midday, afternoon, dusk, night — and the edges of
+  the day run warm. The map dims through evening, houses and fires burn holes in the dark, and they
+  come home. A lightning strike among sleeping Vesk at three in the morning is a categorically
   different event from the same strike at noon, and the village will tell you so.
+- **There is a moon**, eight days round, drawn in the corner of the sky with the part of the day
+  beside it, and a full-moon night is visibly paler than a dark one. It causes nothing at all. It
+  is there because a calendar is the commonest thing in the world to read meaning into, and a
+  village cannot come to fear the dark moon without one to watch.
 - **Weather is somewhere, not everywhere.** Cells blow in off the edge on the prevailing wind,
   swell, and thin out, dragging their rain and their shadow across the ground. It can be raining on
   the fields and dry at the seep.
@@ -83,7 +102,9 @@ And because a village that only *has* things in it is not the same as a village 
   pressure is a real accumulating quantity, and it is drawn as a tightening ring with lines leaning
   in from everyone contributing to it.
 - **A headline above the map** says the loudest true thing in one sentence, and clicking it takes
-  you there.
+  you there. What people are *doing* about what they believe competes for it on equal terms —
+  somebody turning back from the woods, a rite at the edge of the work, somebody rounding on
+  somebody else — and so does the **Now** panel.
 
 ## The argument
 
@@ -91,18 +112,33 @@ Nothing about the religion is scripted. There is no "form a cult" function waiti
 
 ### Anything can attach to anything
 
-A belief's subject is not a fixed record but a small **expression tree**, so combinations are
-available without any particular combination having been anticipated:
+A belief's subject is not a fixed record but a small **expression tree** of atomic cues, so
+combinations are available without any particular combination having been anticipated. No
+superstition is a template; each is assembled, bottom up, out of what one Vesk actually lived
+through:
 
 ```
 act(chant)                        chanting
-all[act(chop), facet(at_night)]   chopping wood at night
+all[act(chop), time(night)]       chopping wood at night
 place(4)                          going about in the north woods
 person(Kasol)                     standing before Kasol
+count(hunt, 2)                    hunting more than once in a day
+first(hum)                        humming first thing
+skip(hum)                         going without the morning hum
+moon(new)                         going about under the dark moon
+all[act(fish), time(dusk)]        fishing at dusk
 with[act(chant), act(ochre)]      chanting, with your face painted
 then[act(chant), act(kneel)]      chanting, and then kneeling
 any[act(chant), act(hum)]         either chanting or humming
 ```
+
+The atoms are **what** (an act), **where** (a place, a circumstance), **who** (a person standing
+there), **when** (a part of the day, a phase of the moon), **how many** (the second or third time
+that day), **in what order** (first thing; this, and then that) and **what was missing** (a habit
+not kept today). The last three only exist because a Vesk now remembers their *day*, not just
+the last few minutes: work is counted in **bouts** — two trips out after game, not forty spear
+thrusts — so "I hunted twice this morning, and the storm came this evening" can still be put
+together at dusk.
 
 Every remembered occasion is read all of those ways at once, and every reading that holds up gets
 weight — none of them wins outright. Strike them repeatedly while they chop wood in one place at
@@ -136,17 +172,91 @@ that ruined the same field five summers running produced five unrelated guesses
 instead of one hardening certainty about that field.
 
 Every Vesk now keeps a **ledger of hunches**: things half-noticed, not yet
-believed. Every reading of every event adds a little weight to one, weighted by
-novelty exactly as before. Hunches decay over weeks, so coincidence that does not
-repeat fades out. A belief crystallises only when one has accumulated enough —
-and never from a single occasion, however dramatic. What you end up believing is
-the thing that actually kept happening.
+believed. Each one is a small, lopsided contingency table — the way people really
+keep score:
 
-Novelty still does its work, and it now shows up as *how much a coincidence is
-worth to you* rather than as which ticket won. After the same two lightning
-strikes, a Vesk who has never chopped wood suspects the chopping at 5.6; one who
-has chopped wood every day of his life suspects it at 3.2. He has no good
-candidate, so it takes far more to convince him of anything at all.
+- *I did it and it happened* counts for a lot.
+- *I did it and nothing happened* counts for a little, and only once it is already
+  half-suspected, because nobody notices misses for things they are not watching.
+- *It happened anyway, without it* counts for a little too.
+- *I didn't, and nothing happened* is not counted at all.
+
+Sceptics weigh the misses more; the credulous hardly at all. Attention is narrow:
+one occasion feeds only the handful of readings that stand out, and a hunch nothing
+has brought back to mind for a few days is simply gone. Hunches that keep being fed
+last for weeks. A belief crystallises when
+one stands out from everything else they half-suspect and has been fed by more
+than one occasion. What you end up believing is the thing that actually kept
+happening — or looked as if it did, to somebody keeping score like that.
+
+Novelty still does its work, and it shows up as *how much a coincidence is worth
+to you* rather than as which ticket won: a Vesk who has chopped wood every day of
+his life has no good candidate when something goes wrong in the woods, so it takes
+far more to convince him of anything at all. (The figures this section used to
+quote were measured on the previous model and are to be re-confirmed by the
+evaluator.)
+
+### Being told, and whom you believe
+
+Being told something is a reason to watch for it, not a conviction. The teller's
+story goes on the listener's ledger, weighted by how far the listener believes the
+teller, and it is the listener's own luck afterwards that decides. Two things cut
+that short: a warning about something that would hurt everybody, from somebody
+believed, which is sometimes taken on one telling; and the same claim from several
+believed people, which starts to feel true without ever having been seen.
+
+Whom you believe is earned. Family starts trusted and strangers do not, but what
+moves it is track record: a rule somebody passed on that came true in *your* life
+makes you believe their next one, and one that let you down makes you believe them
+less. Nothing checks whether they were right for a reason.
+
+### Shaken, or dug in
+
+When a protective rite is kept and the feared thing comes anyway, the same failure
+goes two ways. Somebody lightly committed loses some faith in it and is left
+uncertain for a few days: they read more into whatever happens next, listen more
+readily, and fidget through more small rites. Somebody deeply committed (sure of it,
+devout, with company in believing it) comes out surer and goes looking for someone
+to tell, as Festinger found.
+
+### Once can be enough
+
+The exception is being hurt. A bad enough thing that happens *to you* — a spear in
+the leg on the second hunt of the day — can make a tentative avoidance out of a
+single pairing, the way one bad meal puts you off a food for life. And an
+avoidance is **self-sealing**: you stop doing the thing, so the thing never gets
+the chance to be shown harmless.
+
+### If only I had
+
+Once something is a habit, *not* doing it becomes a cause. A Vesk who hums every
+morning and one day does not, and comes home empty-handed, has a reason ready made.
+Only a bad outcome raises the question — nobody wonders what they forgot on a good
+day — and it is how a fidget becomes a rite: done daily, then missed, then blamed,
+then never missed again.
+
+### A rite that fails gets stricter
+
+A failed rite is rarely given up. It is explained: it was not done right. The
+holder looks at the times it *did* work, finds what they had in common — they were
+at dusk, it was the first trip out, it was by the water — and from then on it has to
+be done that way. It is the same rite, done more exactly, and over a few failures a
+single clap becomes three claps at dusk before the first hunt. This is where
+elaborate ritual comes from, and nobody designs it.
+
+### Uncertain work breeds magic
+
+Malinowski noticed that the islanders he lived with used no magic at all for
+fishing in the lagoon, where it was safe and the catch was sure, and a great deal
+for fishing in the open sea. The Vesk hunt and fish, and a trip out ends in a catch,
+an empty-handed walk home, or an injury, and happens *to the person who went*.
+That is where superstition concentrates; nobody forms a rule about drinking water.
+(Measured over six villages and forty days: about seven formed beliefs per hundred hunting or fishing trips, and none at all about drinking or hauling.)
+
+Not all of it is noise. Game really is about at dawn and dusk, fish really do bite
+better in rain and at dusk, and ground hunted twice in a day really is thinner the
+second time. Some of what the village comes to believe is simply true, and the
+true rules are what make the false ones credible.
 
 ### Fear, and the rites it invents
 
@@ -352,6 +462,15 @@ Unedited, with no API key:
   veneration, and every rule they hold with its confidence, hit/miss tally and reinforcement
   history — **and the actual scores they used to pick what they are doing**, plus the input vector
   of their last encounter and where it landed. Nothing about the reasoning is hidden.
+- For every rule, **how they came by it** — lived it, watched it happen to somebody, were told,
+  were taught it at home, or were rounded on for breaking it — and **the occasions that convinced
+  them**, dated and placed in the day ("the second time that day"). If it has failed and been made
+  stricter, it says so and shows what it is now.
+- **Today**: what they have done so far and how many times — *hunt ×2* is the line to watch —
+  and what they did first. Below their beliefs, **half-noticed**: the suspicions that have not
+  become anything yet, with what has counted for and against each, so you can watch a superstition
+  form before anybody says it out loud.
+- The **chronicle** folds repetition: a rumour going round is one line with a count, not thirty.
 - **Faiths** gives each god its origin story, its age, what is done about it, how many say its
   name, and which other gods it is spoken of alongside.
 - **Signs** shows which god they think you are. The "pleases you" and "angers you" lists routinely

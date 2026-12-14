@@ -1,10 +1,13 @@
 import { clamp, clamp01, dist, type Rng } from './rng';
-import { activitiesIn } from './terms';
+import { activitiesIn, satisfiedBy } from './terms';
+import { dayView } from './beliefs';
 import { days, perDay } from './time';
 import { contradicts } from './conflict';
 import { ACTIVITIES } from './activities';
 import type { Effect } from './effects';
+import { EVENTS, PERSONAL_EVENTS } from './types';
 import type {
+  ActionRecord,
   ActivityId,
   Agent,
   Belief,
@@ -119,8 +122,9 @@ export function fieldOf(
   }
 
   const witnessed = witnessedViolation(ctx, self, other);
-  if (witnessed && witnessed.confidence > contradiction) {
-    contradiction = witnessed.confidence;
+  const offence = witnessed ? witnessed.confidence * stake(witnessed) : 0;
+  if (witnessed && offence > contradiction) {
+    contradiction = offence;
     mine = witnessed;
     // Nothing of theirs to knock down: they have not made a claim, they have
     // done a thing. That asymmetry is data, not a separate code path.
@@ -236,24 +240,58 @@ export function fieldOf(
  */
 const SEEN_RECENTLY = days(0.2);
 
-function witnessedViolation(ctx: EncounterCtx, self: Agent, other: Agent): Belief | null {
-  // What they are doing now, and what they were seen doing lately. The window
-  // matters: a rule broken in the open is a thing people are still talking about
-  // a while afterwards, not a single frame in which somebody had to be looking.
-  const done = new Set<ActivityId>([other.activity]);
+export function witnessedViolation(ctx: EncounterCtx, self: Agent, other: Agent): Belief | null {
+  // Only rules they hold firmly enough to object to, and only rules about acts:
+  // nobody can be caught "being out at dusk" the way they can be caught doing
+  // something at dusk.
+  let candidates: Belief[] | null = null;
+  for (const b of self.beliefs) {
+    if (b.mode !== 'avoid' || b.confidence < 0.25) continue;
+    if (!activitiesIn(b.subject).length) continue;
+    (candidates ??= []).push(b);
+  }
+  if (!candidates) return null;
+
+  // What they were seen doing lately. The window matters: a rule broken in the
+  // open is a thing people are still talking about a while afterwards, not a
+  // single frame in which somebody had to be looking.
+  const recent: ActionRecord[] = [];
+  const done = new Set<ActivityId>();
   for (let i = other.log.length - 1; i >= 0; i--) {
     const record = other.log[i];
     if (ctx.tick - record.tick > SEEN_RECENTLY) break;
-    if (record.deliberate) done.add(record.activity);
+    if (!record.deliberate && record.activity !== other.activity) continue;
+    recent.unshift(record);
+    done.add(record.activity);
   }
+  if (!recent.length) return null;
 
+  // And the rule has to be what they actually did - all of it. "Fishing in the
+  // afternoon" is not broken by fishing at dusk, and a rule against hunting
+  // twice in a day is not broken by somebody's first hunt. Matching on the act
+  // alone had every holder of a qualified rule glaring at every fisherman.
+  let view: ReturnType<typeof dayView> | null = null;
   let worst: Belief | null = null;
-  for (const b of self.beliefs) {
-    if (b.mode !== 'avoid' || b.confidence < 0.25) continue;
+  for (const b of candidates) {
     if (!activitiesIn(b.subject).some((a) => done.has(a))) continue;
-    if (!worst || b.confidence > worst.confidence) worst = b;
+    view ??= dayView(other, ctx.tick);
+    if (!satisfiedBy(b.subject, recent, view)) continue;
+    if (!worst || b.confidence * stake(b) > worst.confidence * stake(worst)) worst = b;
   }
   return worst;
+}
+
+/**
+ * How much somebody else breaking this rule is the holder's business.
+ *
+ * A taboo against something that brings the storm, the blight or a death puts
+ * everybody under it, and a person who breaks it is endangering the village -
+ * that is what norm enforcement is about, everywhere. A rule about your own luck
+ * at the shore is your own affair: worth a word to family, worth a frown to a
+ * neighbour, not worth a scene.
+ */
+export function stake(belief: Belief): number {
+  return PERSONAL_EVENTS.has(belief.outcome) ? 0.35 : 1;
 }
 
 // --------------------------------------------------------------- the outcome
@@ -375,7 +413,13 @@ export function exchangeEffects(
   // Company, which is most of what an encounter is for.
   out.push({ t: 'need', who: self.id, need: 'social', d: 0.18 + x.affinity * 0.25 });
 
-  if (offer && x.transmission > 0 && ctx.rng.chance(x.transmission * ctx.params.transmissionRate)) {
+  // Threat travels. A warning is worth repeating and worth listening to in a way
+  // a promise is not, which is why villages accumulate prohibitions faster than
+  // rites (negativity bias in transmission).
+  const threat = offer
+    ? offer.mode !== 'do' || EVENTS[offer.outcome].valence < 0 ? 1.35 : 0.65
+    : 1;
+  if (offer && x.transmission > 0 && ctx.rng.chance(x.transmission * ctx.params.transmissionRate * threat)) {
     out.push({ t: 'adopt', from: self.id, to: other.id, belief: offer.id, heat: x.heat });
   }
 
@@ -473,6 +517,10 @@ export function drawnIn(
   const effects: Effect[] = [];
   if (!ACTIVITIES[activity].social) return { joiners, effects };
 
+  // How many are already at it - counted once, not once per bystander.
+  let doing = 0;
+  for (const n of nearby) if (n.activity === activity) doing++;
+
   for (const other of nearby) {
     if (joiners.length >= 6) break;
     const { field } = fieldOf(ctx, initiator, other, nearby.filter((n) => n.id !== other.id));
@@ -492,7 +540,7 @@ export function drawnIn(
     // question is how many of them are already doing it - which is also what
     // makes a gathering snowball once it has started.
     const others = nearby.length - 1;
-    const along = nearby.filter((n) => n.id !== other.id && n.activity === activity).length;
+    const along = doing - (other.activity === activity ? 1 : 0);
     const local: Field = {
       ...field,
       contradiction: taboo ? Math.max(field.contradiction, 0.9) : field.contradiction,

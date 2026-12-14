@@ -1,9 +1,11 @@
 import { clamp, clamp01 } from './rng';
+import { thin } from './hunting';
 import type { Simulation } from './sim';
 import type {
   ActionKind,
   ActivityId,
   ChronicleKind,
+  EventKind,
   Feeling,
   Needs,
   StoryKind,
@@ -35,7 +37,7 @@ export type Effect =
   /** A scalar on a person moves. */
   | { t: 'stat'; who: string; stat: Stat; d: number }
   /** The communal pile. */
-  | { t: 'store'; what: 'wood' | 'grain'; d: number }
+  | { t: 'store'; what: 'wood' | 'grain' | 'meat'; d: number }
   /** A running total the panels read. */
   | { t: 'tally'; what: 'harvests'; d: number }
   /** The ground itself. */
@@ -87,6 +89,19 @@ export type Effect =
   | { t: 'told'; who: string; to: string }
   /** They have run out of people who have not heard it. The urgency goes. */
   | { t: 'hush'; who: string }
+  /**
+   * A hunting or fishing trip starts waiting at the grounds (`kind` set), or
+   * ends (`kind: null`). See hunting.ts.
+   */
+  | { t: 'trip'; who: string; kind: 'hunt' | 'fish' | null; patience?: number; caught?: boolean }
+  /**
+   * Something happens *to* somebody: a catch, an empty trip, an injury. Goes out
+   * through `sim.emit` with `subjectId`, which is the road every outcome takes
+   * into anybody's head.
+   */
+  | { t: 'outcome'; who: string; kind: EventKind; magnitude: number }
+  /** Game or fish taken out of the ground around a spot, with a falloff. */
+  | { t: 'thinning'; pos: Vec; field: 'game' | 'fish'; d: number }
   /** Remember the decision that was just made, for the inspector. Changes nothing. */
   | { t: 'weighed'; who: string; ranked: { kind: ActionKind; score: number }[] };
 
@@ -257,6 +272,28 @@ function apply(sim: Simulation, e: Effect): void {
       if (a) a.news = null;
       return;
     }
+
+    case 'trip': {
+      const a = sim.agentsById.get(e.who);
+      if (!a) return;
+      const last = a.trip?.last ?? -Infinity;
+      const caught = a.trip?.caught ?? true;
+      a.trip =
+        e.kind === null
+          ? { kind: null, arrived: null, patience: 0, last: sim.tick, caught: e.caught ?? false }
+          : { kind: e.kind, arrived: sim.tick, patience: e.patience ?? 0, last, caught };
+      return;
+    }
+
+    case 'outcome': {
+      const a = sim.agentsById.get(e.who);
+      if (a?.alive) sim.emit(e.kind, a.pos, 2, e.magnitude, false, a.id);
+      return;
+    }
+
+    case 'thinning':
+      thin(sim.world, e.pos, e.field, e.d);
+      return;
 
     case 'weighed': {
       const a = sim.agentsById.get(e.who);

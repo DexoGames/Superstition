@@ -2,8 +2,8 @@
 type: process
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
-consumes: [../objects/world/world-event.md, ../objects/belief/action-record.md, ../objects/belief/experience.md, ../objects/belief/hunch.md]
+verified: 2026-12-13 · main @ 2417f5e + working tree
+consumes: [../objects/world/world-event.md, ../objects/belief/action-record.md, ../objects/belief/experience.md, ../objects/belief/hunch.md, ../objects/world/time.md]
 produces: [../objects/belief/belief.md, ../objects/belief/expectation.md]
 ---
 
@@ -13,47 +13,44 @@ Something happened; what caused it? The core movement of the whole project.
 
 ## Input → Movement → Output
 
-Takes a [WorldEvent](../objects/world/world-event.md) and one witness. Reads their recent [ActionRecords](../objects/belief/action-record.md) several ways at once, weights every reading by how *novel* its components are to that particular Vesk, and deposits a share of that weight on each as a [Hunch](../objects/belief/hunch.md). Produces a [Belief](../objects/belief/belief.md) when one of those hunches has finally accumulated enough — which is rarely, and never from one occasion.
+Takes a [WorldEvent](../objects/world/world-event.md) and one witness. Reads their recent [ActionRecords](../objects/belief/action-record.md) *and the shape of their day so far* many ways at once, weights each reading by how unusual it is for that Vesk, and deposits on each as a [Hunch](../objects/belief/hunch.md) with an evidence episode attached. Produces a [Belief](../objects/belief/belief.md) when a hunch has been noticed on two occasions and its *contingency* strength stands out from the rest of the ledger — or, for one's own injury, sometimes after one.
 
 ## Why this shape
 
-**Evidence accumulates; it is not drawn.** This is the change everything else follows from. A weighted lottery over readings made the *content* of belief random and the *process* identical every time, and let nothing carry over between events - the same field could ruin the same crop five summers running and produce five unrelated guesses. Now every plausible reading gets weight, weight decays if nothing repeats it, and what a village ends up believing is what actually kept happening to it. See [Hunch](../objects/belief/hunch.md) for the three wedged constants that make this work at all.
+**Superstitions are built from atoms, not chosen from a menu.** A reading is a [Term](../objects/belief/term.md) composed from leaves: what was done, where, in what circumstance, beside whom — and, since the superstition engine, *when* (part of day, moon), *how many times today* (`count`), *first thing* (`first`), and *what was left undone* (`skip`). "Never hunt twice in a day" is `count(hunt, 2)` that happened to be on the record before a storm, twice.
 
-**All readings compete, and none of them wins outright.** A single occasion yields candidates at several grains — the bare act, the act qualified by a circumstance, the place, a person standing there, and pairs of acts read as a sequence or a set. They are not tried in priority order. That is what makes two witnesses to the same lightning strike come to believe different things.
+**Evidence accumulates; it is not drawn.** Every plausible reading gets weight, weight decays if nothing repeats it, and what a village ends up believing is what kept happening to it.
 
-**Novelty is still what decides, but it decides how much a coincidence is worth rather than which ticket wins.** `plausibility` (`beliefs.ts:529`) scales the whole deposit by how good the best available reading was, so a veteran woodcutter - who has no good candidate at all - needs far more before he will say anything. Measured: after the same two coincidences the novice suspects the work at 5.6, the veteran at 3.2. **Removing that factor silently cancels the entire novelty model**, because shares are normalised against the strongest reading and every agent's best candidate then gets the same full share.
+**People count hits and discount misses** (illusory correlation). `hunchStrength` (`beliefs.ts:1450`) is weight × hits / (hits + missBias·misses + strayBias·strays): a cue that came and was not followed (cell B, recorded by `watchFor` `beliefs.ts:609` expiring in `resolveExpectations` `:638`) and an outcome that came without the cue (cell C, `perceiveEvent` `:1176`) both count, but under-weighted — more so for the credulous. Cell D (neither) is never counted. This is what keeps "hunting brings an empty trip" from forming merely because people hunt a lot.
 
-**A place can be suspected two ways.** Novelty alone says the valley you have lived in all your life is the last place you would blame, however often it has flooded — which is not how anybody works. `reputation` (`beliefs.ts:129`) is the second road: harm remembered per region, in `experience.harm`, deliberately *not* divided by how often they have been there. Sized to make a place *competitive* with an odd act, not to beat it — at 1.9 every belief in the village became a belief about ground.
+**Distinctiveness is conditional.** `unusualFor` (`beliefs.ts:312`) is 1 − P(circumstance | act): night fishing is suspicious to someone who always fishes by day, not to the night fisher.
 
-**Pair novelty is separate from component novelty**, and without it the mechanism does not fire at all. See [Experience](../objects/belief/experience.md) — facet blame measured 0/40 before `experience.pairs` existed, because everyone has lived thousands of nights.
+**The bar is relative, floored, and loaded.** `crystallise` (`beliefs.ts:1509`) needs the candidate to stand out `STANDOUT`× from the *rest* of the ledger (excluding itself — measured against itself the bar rose exactly as fast as the evidence), above `FLOOR`, scaled by skepticism and by how many beliefs are already held (`BUDGET`). Crossing it makes conviction likely, not certain, so people with near-identical ledgers do not all have the epiphany on the same tick.
 
-**Want makes people credulous.** `desperation` (`beliefs.ts:461`) raises the deposit with hunger, thirst, fear and injury. Hard times are when doctrine gets made.
+**Whose event it is matters.** `proximityTo` (`beliefs.ts:966`): a personal outcome (catch, empty trip, injury) is felt in full by its subject and only seen by bystanders, who do not attribute it to their own acts. A birth or death sets kin looking for a cause wherever it happened; a stranger's death witnessed close is explained at half strength; a stranger's birth, or any birth or death only heard of, is news — it can confirm a belief someone already holds, but deposits nothing. This is what ended the old lock-step epiphanies, where half the village formed the same belief on the same tick. The outcome's own act is the setting, not a suspect: an empty hunt is never blamed on "hunting". Every other reading of a personal outcome is scoped to that task by `scopeToTask` (`beliefs.ts`), for the subject and for watchers (`vicarious`): a circumstance becomes `all[hunt, with-others]` ("hunting with others"), another act becomes `then[touchtree, hunt]`, and anything that will not fit is dropped. Left bare, an empty hunt taught "being with others draws empty hands", and the believer refused company all day.
 
-**Three modes, not two,** and `prevent` now has a proper source. A bad, close event puts a Vesk in **dread** of that specific outcome (`beliefs.ts:411`); while dreading they fidget four times as often and reach for acts they have hardly ever performed (`agent.ts:425`); if the feared thing does not return, `wardOff` (`beliefs.ts:697`) deposits on everything they did while frightened, against the outcome that never came. That is how protective rites are born, and it is the natural superstition the old model could not produce — a near miss set a mood flag and changed no behaviour. Relief is deliberately worth about half a normal deposit: one quiet week is not a doctrine, and at full strength `prevent` beliefs outnumbered everything else 349 to 1.
+**Only misfortune asks "if only".** Omission (`skip`) readings are offered only for bad outcomes (counterfactual asymmetry).
+
+**One-trial learning, for one's own hurt only.** A salient injury may form a tentative avoid belief from one episode (`ONE_TRIAL_FLOOR`, with a temperament roll), held at confidence 0.3.
+
+**Failure refines rather than refutes.** `disconfirmBelief` (`beliefs.ts:407`) may call `refine` (`:447`): the qualifier the convincing episodes shared (hour, place, moon, circumstance) is added to the rite, keeping its lineage. Elaborate rites are old rites.
+
+**Protective rites come from relief.** Dread of a feared outcome makes Vesk fidget; when it does not return, `wardOff` (`beliefs.ts:1627`) deposits `prevent` on what they did, narrated as "waiting for the storm; it never came".
 
 ## Steps
 
-1. `perceiveEvent(ctx, agent, event)` — `beliefs.ts:370`. Gate on salience, magnitude, distance, `skepticism`, and `params.superstitionRate` (which crisis raises ×1.6).
-2. First, settle expectations: a matching [Expectation](../objects/belief/expectation.md) confirms its belief — or, if that belief was a `prevent`, refutes it, since the thing it was supposed to hold off has just happened (`:431`). Explaining with what you already believe beats inventing.
-3. `susceptibility` (`beliefs.ts:467`) — the gain on this occasion. Imagination, event ambiguity, `desperation` (`:461`), ×0.25 if something was already confirmed, ×0.4 if this outcome is already explained, and down with skepticism. It scales *how much evidence gets recorded*; it is no longer the chance of inventing a conviction outright.
-4. `readings(agent, log, window, tick)` — `beliefs.ts:295`. Candidates at several grains: leaf act, act + facet, place (novelty **and** `reputation`), person, and pairs read as `then` / `with`.
-5. Normalise against the strongest reading (`:526`) and `deposit` (`:599`) `share × susceptibility × plausibility` on every reading above 0.28 of it. Nothing is discarded; nothing wins.
-6. `crystallise` (`beliefs.ts:636`) — a hunch becomes a [Belief](../objects/belief/belief.md) only at `noticed >= 2` **and** weight over `CONVICTION × (0.8 + skepticism × 0.5)`. `makeBelief` (`:785`) then sets `mci` from novelty, `emotion` from the event, and attaches a [Deity](../objects/religion/deity.md) if the moment warrants one.
-7. Stake an [Expectation](../objects/belief/expectation.md) with `witnesses` from the occasion. Between events, `decayHunches` (`:739`) halves untouched weight every 45 days.
+1. `perceiveEvent` — `beliefs.ts:985`. Proximity, salience, harm memory, mood, dread.
+2. Settle expectations and clear [watches](../objects/belief/hunch.md) the event confirms; the complementary outcome (catch↔empty) counts as a miss.
+3. `readings(agent, log, window, tick, view, valence)` — `beliefs.ts:709`. Per record: act, act+facet, act+time, time, act+moon, moon, place; pairs `then`/`with`; day grain: `count`, `first`, `skip`. Rest is not "being out". Persons (non-personal events only).
+4. `merge` (`:888`) dedupes by key so one occasion is one notice; normalise against the strongest; `deposit` (`:1457`) `share × susceptibility × habituation × plausibility` with the episode from `makeEpisode` (`:1260`).
+5. `crystallise` (`:1509`) as above; `tellEvidence` (`:1336`) turns each episode into one shown-not-told line on `Belief.evidence`, which `Simulation.formationLine` notes in the chronicle.
 
 ## If you change this
 
-- **Hits:** what the village believes, at every level above it — [Deity](../objects/religion/deity.md) formation, [Religion](../objects/religion/religion.md) founding, [Structure](../objects/world/structure.md) raising, [Covenant](../objects/runtime/covenant.md) winnability. Also `test/mechanisms.ts`: the attribution check had to be **split into isolated and competitive cases** once contagion added competing acts, because a single number could no longer distinguish "attribution is broken" from "there was more to blame".
-- **Does not hit:** [Needs](../objects/agent/needs-and-traits.md) and the economy. Attribution reads what a Vesk did; it never changes what they do next. Belief reaches behaviour only through `dreadOf` (`beliefs.ts:991`) and rites.
-
-## Surfaces
-
-| Surface | Role |
-|---|---|
-| `src/ui/AgentInspector.tsx` | reads — the "why do they think this" indicators |
-| `test/mechanisms.ts` | asserts — novelty asymmetry (measured as suspicion weight, not as a win rate), that no conviction forms from one pairing, context learning, individual difference |
+- **Hits:** what the village believes, and through `dreadOf` (`beliefs.ts:1949`) what it does — count limits, owed habits, feared hours and moons now change behaviour. Tests in `test/mechanisms.ts` under "When, how many times, and what was left undone".
+- Calibrate with a 6-seed × 40-day run: formation 3–15 per village per 10 days, ≥30% temporal/count/order/omission/moon cues, every belief with evidence.
 
 ## See
 
-- Objects: [Belief](../objects/belief/belief.md), [Term](../objects/belief/term.md), [Experience](../objects/belief/experience.md)
-- Source: `src/sim/beliefs.ts:295` (readings), `:370` (perceiveEvent), `:599` (deposit), `:636` (crystallise), `:697` (wardOff)
+- Objects: [Belief](../objects/belief/belief.md), [Term](../objects/belief/term.md), [Experience](../objects/belief/experience.md), [Time](../objects/world/time.md)
+- Source: `src/sim/beliefs.ts:709` (readings), `:985` (perceiveEvent), `:1457` (deposit), `:1509` (crystallise), `:1627` (wardOff), `:447` (refine)

@@ -35,6 +35,8 @@ export class World {
   shores: Vec[] = [];
   /** The mineral seeps. Few, scattered, and necessary. */
   seeps: Vec[] = [];
+  /** Water tiles close enough to land to hold fish. */
+  shallow: Uint8Array = new Uint8Array(0);
 
   constructor(rng: Rng) {
     this.tiles = new Array(WORLD_W * WORLD_H);
@@ -108,12 +110,43 @@ export class World {
           scorch: 0,
           timber: terrain === 'forest' ? 0.7 + m * 0.3 : 0,
           brack: 0,
+          game: gameCap(terrain, 0) * (0.75 + speckle(x, y) * 0.25),
+          fish: 0,
         };
       }
     }
 
     this.cacheShores();
+    this.stockShallows();
     this.placeSeeps(rng);
+  }
+
+  /**
+   * Fish live in the shallows - water within a couple of tiles of land - and
+   * nowhere else, so fishing is something done from a shore and the good
+   * stretches of shore are places.
+   */
+  private stockShallows(): void {
+    this.shallow = new Uint8Array(WORLD_W * WORLD_H);
+    for (let y = 0; y < WORLD_H; y++) {
+      for (let x = 0; x < WORLD_W; x++) {
+        const tile = this.tiles[this.idx(x, y)];
+        if (tile.terrain !== 'water') continue;
+        let land = false;
+        for (let dy = -2; dy <= 2 && !land; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const t = this.at(x + dx, y + dy);
+            if (t && t.terrain !== 'water') {
+              land = true;
+              break;
+            }
+          }
+        }
+        if (!land) continue;
+        this.shallow[this.idx(x, y)] = 1;
+        tile.fish = FISH_CAP * (0.6 + speckle(y, x) * 0.4);
+      }
+    }
   }
 
   /**
@@ -251,8 +284,13 @@ export class World {
     const sweep = Math.floor(this.tiles.length / SWEEP);
     const start = rng.int(this.tiles.length);
     for (let n = 0; n < sweep; n++) {
-      const tile = this.tiles[(start + n) % this.tiles.length];
-      if (tile.terrain === 'water') continue;
+      const i = (start + n) % this.tiles.length;
+      const tile = this.tiles[i];
+      if (tile.terrain === 'water') {
+        // Fish come back to fished-out shallows over a few days.
+        if (this.shallow[i]) tile.fish = clamp01(tile.fish + (FISH_CAP - tile.fish) * visit(FISH_REGROW));
+        continue;
+      }
 
       // Watered by whatever is in the sky directly overhead.
       const x = ((start + n) % this.tiles.length) % WORLD_W;
@@ -269,6 +307,10 @@ export class World {
         const cap = clamp01(tile.moisture * 1.2 - tile.scorch);
         const rate = visit(0.45) * tile.moisture * (1 - Math.abs(temp) * 0.4);
         tile.food = clamp01(tile.food + (cap - tile.food) * Math.max(0, rate));
+        // Game drifts back into ground that has been hunted out, but slowly: the
+        // ground hunted this morning is still thin this afternoon.
+        const gcap = gameCap(tile.terrain, tile.scorch);
+        tile.game = clamp01(tile.game + (gcap - tile.game) * visit(GAME_REGROW));
       }
     }
   }
@@ -374,3 +416,31 @@ function valueNoise(rng: Rng, w: number, h: number, octaves: number): Float32Arr
 }
 
 const smooth = (t: number) => t * t * (3 - 2 * t);
+
+/**
+ * A fixed per-tile scatter in 0..1. Hashed from the coordinates rather than
+ * drawn from the rng, so stocking the island with game and fish does not shift
+ * a single later roll - the same seed still makes the same island.
+ */
+function speckle(x: number, y: number): number {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+/** How much game a stretch of ground carries when nobody has hunted it. */
+export function gameCap(terrain: Terrain, scorch: number): number {
+  const base = terrain === 'forest' ? 0.9 : terrain === 'grass' ? 0.6 : terrain === 'sand' ? 0.12 : 0;
+  return Math.max(0, base * (1 - scorch));
+}
+
+/** What a stretch of shallows holds when nobody has fished it. */
+export const FISH_CAP = 0.85;
+/**
+ * Regrowth per day, as a fraction of what is missing. About three days to come
+ * most of the way back - long enough that hunting the same ground twice in a
+ * day finds it thinner, short enough that a hunting ground stays a hunting
+ * ground.
+ */
+const GAME_REGROW = 0.35;
+const FISH_REGROW = 0.45;

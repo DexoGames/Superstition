@@ -1,17 +1,499 @@
-import { Fragment } from 'react';
-import { extinctionResistance } from '../sim/beliefs';
+import { Fragment, useState, type ReactNode } from 'react';
+import { beliefClause, extinctionResistance, hunchStrength } from '../sim/beliefs';
 import { ACTIVITIES } from '../sim/activities';
+import { phraseOf } from '../sim/terms';
+import { dayOf } from '../sim/time';
 import { ACTIONS } from '../sim/actions';
 import { readHalf, readPressure } from '../sim/reading';
 import { avoids, quarrels } from '../sim/conflict';
+import { trustIn } from '../sim/trust';
+import { siteRadius, structureDescription, structureLabel } from '../sim/structures';
+import { dist } from '../sim/rng';
 import type { Simulation } from '../sim/sim';
-import type { Agent, Field } from '../sim/types';
+import type { ActivityId, Agent, Belief, Field, Structure } from '../sim/types';
+import { formatTick } from './Chronicle';
+import { Icon, type IconName } from './Icon';
+import { Portrait } from './Portrait';
+import { Sigil } from './Sigil';
+import { riteAct } from './gl/GlWorld';
 
 /**
- * Which parts of the encounter field are worth showing, and what they are
- * called in plain words. The field itself has more members than this; these are
- * the ones that explain an outcome to somebody watching.
+ * One inspector, for whoever or wherever was clicked. A Vesk opens on three
+ * tabs: Life (their body and their day), Mind (what they hold and how sure),
+ * and Social (who they got it from, who they believe, who they cannot stand).
  */
+
+type Tab = 'life' | 'mind' | 'social';
+
+const TABS: { id: Tab; label: string; icon: IconName }[] = [
+  { id: 'life', label: 'Life', icon: 'life' },
+  { id: 'mind', label: 'Mind', icon: 'mind' },
+  { id: 'social', label: 'Social', icon: 'social' },
+];
+
+interface Props {
+  sim: Simulation;
+  agent: Agent;
+  onClose: () => void;
+  onSelect: (id: string) => void;
+}
+
+export function AgentInspector({ sim, agent, onClose, onSelect }: Props) {
+  const [tab, setTab] = useState<Tab>('life');
+  const religion = agent.religionId ? sim.religions.get(agent.religionId) : null;
+  const act = riteAct(agent) ?? agent.activity;
+
+  return (
+    <div className="inspector">
+      <header className="ins-head">
+        <Portrait agent={agent} tick={sim.tick} size={64} />
+        <div className="who">
+          <h2>{agent.name}</h2>
+          <div className="act-now">
+            <span className="glyph">{ACTIVITIES[act].glyph}</span>
+            {ACTIVITIES[act].label}
+          </div>
+          {religion && (
+            <div className="faith" style={{ color: religion.colour }}>
+              {religion.name}
+              {religion.prophetId === agent.id && <span className="tag">speaks for them</span>}
+            </div>
+          )}
+        </div>
+        <button className="ghost" onClick={onClose} aria-label="Close">
+          <Icon name="close" />
+        </button>
+      </header>
+
+      <nav className="seg">
+        {TABS.map((t) => (
+          <button key={t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <Icon name={t.icon} size={15} />
+            {t.label}
+            {t.id === 'mind' && agent.beliefs.length > 0 && <span className="count">{agent.beliefs.length}</span>}
+          </button>
+        ))}
+      </nav>
+
+      <div className="ins-body">
+        {tab === 'life' && <Life sim={sim} agent={agent} />}
+        {tab === 'mind' && <Mind sim={sim} agent={agent} />}
+        {tab === 'social' && <Social sim={sim} agent={agent} onSelect={onSelect} />}
+      </div>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ life
+
+const NEEDS: { key: keyof Agent['needs'] | 'health'; label: string; icon: IconName }[] = [
+  { key: 'food', label: 'Food', icon: 'grain' },
+  { key: 'water', label: 'Water', icon: 'water' },
+  { key: 'warmth', label: 'Warmth', icon: 'warmth' },
+  { key: 'safety', label: 'Safety', icon: 'safety' },
+  { key: 'social', label: 'Company', icon: 'social' },
+  { key: 'brack', label: 'Brack', icon: 'brack' },
+  { key: 'vigour', label: 'Vigour', icon: 'vigour' },
+  { key: 'health', label: 'Health', icon: 'health' },
+];
+
+function Life({ sim, agent }: { sim: Simulation; agent: Agent }) {
+  const top = agent.deliberation[0]?.score || 1;
+  return (
+    <>
+      <div className="needs">
+        {NEEDS.map((n) => {
+          const value = n.key === 'health' ? agent.health : agent.needs[n.key];
+          return (
+            <div key={n.key} className={`need${value < 0.25 ? ' low' : ''}`} title={`${n.label} ${Math.round(value * 100)}`}>
+              <Icon name={n.icon} size={15} />
+              <span>{n.label}</span>
+              <Meter value={value} tone={value < 0.25 ? 'warn' : undefined} />
+            </div>
+          );
+        })}
+      </div>
+
+      {agent.strayingSince !== null && <p className="alert">Short of brack, and walking away from the village.</p>}
+
+      <Today sim={sim} agent={agent} />
+
+      <Section title="Weighing">
+        <div className="rows">
+          {agent.deliberation.slice(0, 5).map((option, i) => (
+            <div key={option.kind} className={`row${i === 0 ? ' on' : ''}`}>
+              <span>{ACTIONS[option.kind].label}</span>
+              <Meter value={Math.min(1, option.score / top)} />
+              <b>{option.score >= 8 ? option.score.toFixed(0) : option.score.toFixed(2)}</b>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {agent.pressure > 0.15 && (
+        <Section title="Bearing on them">
+          <p className="line warn">{readPressure(agent) ?? 'Somebody is leaning on them.'}</p>
+          <Meter value={agent.pressure} tone="warn" />
+        </Section>
+      )}
+
+      <Section title="Temperament">
+        <div className="traits">
+          {Object.entries(agent.traits).map(([name, value]) => (
+            <div key={name}>
+              <span>{name}</span>
+              <Meter value={value} />
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="Habits">
+        <div className="chips">
+          {agent.habits.map((h) => (
+            <span key={h} className="act-chip">
+              <i>{ACTIVITIES[h].glyph}</i>
+              {ACTIVITIES[h].label}
+            </span>
+          ))}
+        </div>
+      </Section>
+    </>
+  );
+}
+
+/** What today has been, so far: each act in order, how many times, and what came first. */
+function Today({ sim, agent }: { sim: Simulation; agent: Agent }) {
+  const today = agent.today;
+  const current = today && today.day === dayOf(sim.tick);
+  const order: ActivityId[] = [];
+  if (current) {
+    for (const bout of today.bouts) {
+      if (!bout.deliberate && !ACTIVITIES[bout.activity].work) continue;
+      if (bout.activity === 'rest') continue;
+      if (!order.includes(bout.activity)) order.push(bout.activity);
+    }
+  }
+  const rite = agent.rite && agent.rite.step < agent.rite.acts.length ? agent.rite : null;
+  const balk = agent.balked && sim.tick - agent.balked.tick < 240 ? agent.balked : null;
+
+  return (
+    <Section title="Today">
+      {order.length === 0 && <p className="faint">Nothing much yet.</p>}
+      {order.length > 0 && (
+        <div className="chips">
+          {order.map((act) => {
+            const n = today.counts[act] ?? 1;
+            return (
+              <span key={act} className={`act-chip${today.first === act ? ' first' : ''}`} title={today.first === act ? 'First thing today' : undefined}>
+                <i>{ACTIVITIES[act].glyph}</i>
+                {ACTIVITIES[act].label}
+                {n > 1 && <b className={n > 2 ? 'many' : ''}>×{n}</b>}
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {rite && (
+        <div className="rite">
+          {rite.acts.map((a, i) => (
+            <span key={i} className={i < rite.step ? 'done' : i === rite.step ? 'now' : ''}>
+              {ACTIVITIES[a].glyph}
+            </span>
+          ))}
+          <span className="then">› {ACTIONS[rite.then]?.label ?? 'the work'}</span>
+        </div>
+      )}
+      {balk && (
+        <p className="line warn">
+          Set off {ACTIVITIES[balk.activity].gerund}, and turned back.
+        </p>
+      )}
+    </Section>
+  );
+}
+
+// ------------------------------------------------------------------ mind
+
+function Mind({ sim, agent }: { sim: Simulation; agent: Agent }) {
+  const beliefs = [...agent.beliefs].sort((a, b) => b.confidence - a.confidence);
+  const waiting = agent.expectations.map((e) => e.outcome).filter((v, i, a) => a.indexOf(v) === i);
+
+  return (
+    <>
+      {typeof agent.uncertainty === 'number' && agent.uncertainty > 0.05 && (
+        <div className="shaken" title="Prediction error they could not explain away">
+          <span>Shaken</span>
+          <Meter value={agent.uncertainty} tone="cool" />
+        </div>
+      )}
+
+      {waiting.length > 0 && <p className="line gold">Watching the sky for {waiting.join(', ')}.</p>}
+
+      {agent.testimony && <blockquote className="testimony">{agent.testimony.text}</blockquote>}
+
+      {beliefs.length === 0 && <p className="faint">Nothing yet. Nothing strange enough has happened to them.</p>}
+
+      {beliefs.map((belief) => (
+        <BeliefCard key={belief.id} sim={sim} agent={agent} belief={belief} />
+      ))}
+
+      <Hunches sim={sim} agent={agent} />
+    </>
+  );
+}
+
+function BeliefCard({ sim, agent, belief }: { sim: Simulation; agent: Agent; belief: Belief }) {
+  const resistance = extinctionResistance(belief);
+  const avoid = belief.mode === 'avoid';
+  return (
+    <article className={`belief${avoid ? ' avoid' : ''}`}>
+      <div className="claim">{sim.beliefLine(belief)}</div>
+      <div className="meta">
+        <Meter value={belief.confidence} tone={avoid ? 'warn' : 'gold'} />
+        <b>{Math.round(belief.confidence * 100)}%</b>
+        <span className="tally" title="Held, failed">
+          {belief.hits}✓ {belief.misses}✗
+        </span>
+        <span className="schedule">
+          {belief.schedule.slice(-12).map((hit, i) => (
+            <i key={i} className={hit ? 'hit' : ''} />
+          ))}
+        </span>
+      </div>
+      <div className="flags">
+        {resistance > 0.35 && <span title="Answered irregularly, so silence proves nothing">stubborn</span>}
+        {belief.revealed && <span title="From a sermon, not from experience">revealed</span>}
+        {belief.deityId && (
+          <span className="sig">
+            <Sigil id={belief.deityId} size={14} />
+          </span>
+        )}
+      </div>
+      <div className="source">{sourceOf(sim, agent, belief)}</div>
+      {(belief.refined ?? 0) > 0 && (
+        <div className="refined">
+          Failed {belief.refined === 1 ? 'once' : `${belief.refined} times`}; not done right, they decided. Now:{' '}
+          {phraseOf(belief.subject, sim.beliefContext())}.
+        </div>
+      )}
+      {belief.evidence && belief.evidence.length > 0 && (
+        <ol className="evidence" title={belief.heard ? 'As it was told to them' : 'What they lived through'}>
+          {belief.evidence.slice(-5).map((ev, i) => (
+            <li key={`${ev.tick}-${i}`}>
+              <time>{formatTick(ev.tick)}</time>
+              <span>{ev.text}</span>
+              <em>
+                {ev.part}
+                {ev.bout > 1 ? `, ${ordinal(ev.bout)} time that day` : ''}
+              </em>
+            </li>
+          ))}
+        </ol>
+      )}
+    </article>
+  );
+}
+
+const ordinal = (n: number) => (n === 2 ? 'second' : n === 3 ? 'third' : `${n}th`);
+
+/**
+ * Where a belief came from, in a phrase. Watched, told, taught at home, told off
+ * for it, or lived through, which is the only one with evidence of its own.
+ */
+function sourceOf(sim: Simulation, agent: Agent, belief: Belief): string {
+  const nameOf = (id: string) => sim.agentsById.get(id)?.name ?? 'someone now gone';
+  const learned = agent.learnedFrom?.[belief.lineage];
+  if (learned) {
+    const who = nameOf(learned.from);
+    switch (learned.how) {
+      case 'saw':
+        return `Picked it up watching ${who}. Nobody explained it.`;
+      case 'kin':
+        return `From ${who}, at home, before they could have said why.`;
+      case 'scolded':
+        return `${who} rounded on them for it once. They have kept to it since.`;
+      default:
+        return learned.borne ? `Told by ${who}, and then it happened to them.` : `Told by ${who}.`;
+    }
+  }
+  if (belief.revealed) return 'From a sermon.';
+  if (belief.heard) {
+    return belief.originId && belief.originId !== agent.id ? `Heard it from ${nameOf(belief.originId)}.` : 'Heard it from somebody.';
+  }
+  const evidence = belief.evidence ?? [];
+  const own = evidence.filter((e) => e.text.startsWith(agent.name)).length;
+  const seen = evidence.length - own;
+  if (!evidence.length) return 'Lived it.';
+  if (!seen) return `Lived it: ${own === 1 ? 'once was enough' : `${own} times it went this way`}.`;
+  if (!own) return `Watched it go this way for others, ${seen === 1 ? 'once' : `${seen} times`}.`;
+  return `Saw it happen to others, then it happened to them: ${evidence.length} times in all.`;
+}
+
+/**
+ * The suspicions that have not become beliefs yet: coincidences noticed more
+ * than once, against the times the cue came without the outcome.
+ */
+function Hunches({ sim, agent }: { sim: Simulation; agent: Agent }) {
+  const ctx = sim.beliefContext();
+  const ranked = agent.hunches
+    .filter((h) => h.noticed >= 2)
+    .map((h) => ({ h, strength: hunchStrength(agent, h) }))
+    .sort((a, b) => b.strength - a.strength)
+    .slice(0, 4);
+  if (!ranked.length) return null;
+  const top = ranked[0].strength || 1;
+
+  return (
+    <Section title="Half-noticed">
+      {ranked.map(({ h, strength }) => (
+        <div key={h.key} className="hunch">
+          <div className="claim">
+            {capitalise(beliefClause({ subject: h.subject, outcome: h.outcome, mode: h.mode } as Belief, null, ctx))}?
+          </div>
+          <div className="meta">
+            <Meter value={Math.min(1, strength / top)} tone="faint" />
+            <span className="tally" title="Held, failed, came without it">
+              {h.noticed}✓ {h.misses.toFixed(1)}✗ {h.stray.toFixed(1)} without
+            </span>
+          </div>
+          {h.episodes.length > 0 && h.episodes[h.episodes.length - 1].text && (
+            <div className="source">Last: {h.episodes[h.episodes.length - 1].text}</div>
+          )}
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+// ------------------------------------------------------------------ social
+
+const HOW: Record<string, string> = { saw: 'watched', told: 'told', kin: 'at home', scolded: 'scolded' };
+
+function Social({ sim, agent, onSelect }: { sim: Simulation; agent: Agent; onSelect: (id: string) => void }) {
+  const Name = ({ id }: { id: string }) => {
+    const other = sim.agentsById.get(id);
+    if (!other) return <span className="faint">someone now gone</span>;
+    return (
+      <button className="name" onClick={() => onSelect(id)}>
+        {other.name}
+      </button>
+    );
+  };
+
+  // Who taught them what.
+  const taught = agent.beliefs
+    .map((b) => ({ belief: b, from: agent.learnedFrom?.[b.lineage] }))
+    .filter((x): x is { belief: Belief; from: NonNullable<typeof x.from> } => Boolean(x.from));
+
+  // Trust: whoever they have a recorded view of, or know.
+  const known = new Set<string>([...Object.keys(agent.trust ?? {}), ...Object.keys(agent.familiar ?? {})]);
+  const trust = [...known]
+    .map((id) => sim.agentsById.get(id))
+    .filter((a): a is Agent => Boolean(a?.alive) && a!.id !== agent.id)
+    .map((a) => ({ a, t: trustIn(agent, a) }))
+    .sort((x, y) => y.t - x.t);
+
+  const grudges = Object.entries(agent.grudges)
+    .filter(([id, v]) => v > 0.08 && sim.agentsById.get(id)?.alive)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
+
+  const disputes = sim.living
+    .filter((a) => a.id !== agent.id)
+    .map((a) => ({ who: a, pairs: quarrels(agent, a) }))
+    .filter((d) => d.pairs.length > 0)
+    .slice(0, 3);
+
+  const spread = new Set(
+    sim.living
+      .filter((a) => a.id !== agent.id)
+      .flatMap((a) => a.beliefs.filter((b) => b.originId === agent.id).map((b) => b.lineage)),
+  ).size;
+  const carriers = sim.living.filter((a) => a.id !== agent.id && a.beliefs.some((b) => b.originId === agent.id)).length;
+  const meeting = agent.lastMeeting;
+
+  return (
+    <>
+      <Section title="Learned from">
+        {taught.length === 0 && <p className="faint">Everything they hold, they came to themselves.</p>}
+        {taught.map(({ belief, from }) => (
+          <div key={belief.id} className="taught">
+            <Name id={from.from} />
+            <span className="how">{HOW[from.how] ?? from.how}</span>
+            <span className="what">{sim.beliefLine(belief)}</span>
+          </div>
+        ))}
+      </Section>
+
+      <Section title="Believes">
+        {trust.length === 0 && <p className="faint">Nobody yet in particular.</p>}
+        <div className="rows">
+          {trust.slice(0, 6).map(({ a, t }) => (
+            <div key={a.id} className="row">
+              <Name id={a.id} />
+              <Meter value={t} tone={t < 0.3 ? 'warn' : undefined} />
+              <b>{Math.round(t * 100)}</b>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      {(grudges.length > 0 || disputes.length > 0) && (
+        <Section title="At odds with">
+          <div className="rows">
+            {grudges.map(([id, v]) => (
+              <div key={id} className="row">
+                <Name id={id} />
+                <Meter value={Math.min(1, v)} tone="warn" />
+                <b>{avoids(agent, sim.agentsById.get(id)!) ? 'avoids' : ''}</b>
+              </div>
+            ))}
+          </div>
+          {disputes.map((d) => (
+            <p key={d.who.id} className="line faint">
+              <Name id={d.who.id} /> holds that {sim.beliefClause(d.pairs[0][1])}.
+            </p>
+          ))}
+        </Section>
+      )}
+
+      {meeting && (
+        <Section title={`Last met ${meeting.withName}`}>
+          <p className="line">
+            {readHalf(meeting.field, meeting.exchange)}. Read after as <em>{meeting.reading.replace(/_/g, ' ')}</em>.
+          </p>
+          <div className="rows compact">
+            {FIELD_ROWS.filter((row) => Math.abs(meeting.field[row.key]) > 0.02).map((row) => (
+              <div key={row.key} className="row" title={row.hint}>
+                <span>{row.label}</span>
+                <Meter value={Math.abs(meeting.field[row.key])} tone="faint" />
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
+
+      <Section title="Reach">
+        <p className="line">
+          {spread
+            ? `${carriers} ${carriers === 1 ? 'person carries' : 'people carry'} ${spread} ${spread === 1 ? 'idea' : 'ideas'} that started with them.`
+            : 'Nobody is repeating anything they started.'}
+          {agent.news && ' Looking for someone to tell.'}
+        </p>
+        {agent.veneration > 0.15 && (
+          <div className="row">
+            <span>Venerated</span>
+            <Meter value={agent.veneration} tone="gold" />
+          </div>
+        )}
+        {agent.descendantOf.length > 0 && <p className="line faint">Of the line of {agent.descendantOf.join(', ')}.</p>}
+      </Section>
+    </>
+  );
+}
+
+/** The parts of an encounter worth showing, named plainly. */
 const FIELD_ROWS: { key: keyof Field; label: string; hint: string }[] = [
   { key: 'contradiction', label: 'cannot both be right', hint: 'The sharpest thing between them that will not resolve' },
   { key: 'overlap', label: 'already agree', hint: 'How much of what each holds, the other holds too' },
@@ -21,283 +503,106 @@ const FIELD_ROWS: { key: keyof Field; label: string; hint: string }[] = [
   { key: 'standing', label: 'looked up to', hint: 'Veneration, and speaking for a faith' },
   { key: 'yielding', label: 'the other gives', hint: 'Conformity, low skepticism, wanting company' },
   { key: 'audience', label: 'watched', hint: 'How many were close enough to be part of it' },
-  { key: 'backing', label: 'crowd on their side', hint: 'The share of the audience already holding it' },
   { key: 'grudge', label: 'ill feeling', hint: 'What they already held against the other' },
-  { key: 'ambient', label: 'the air around', hint: 'What the bystanders hold against the other' },
   { key: 'duress', label: 'hard times', hint: 'How far the village has fallen below what it is used to' },
 ];
 
-export function AgentInspector({ sim, agent }: { sim: Simulation; agent: Agent | null }) {
-  if (!agent) {
-    return (
-      <div className="panel">
-        <p className="empty">
-          Click anyone in the world to read them: what they need, what they are like, and every
-          rule they have worked out for how the sky behaves.
-        </p>
-      </div>
-    );
-  }
+// ------------------------------------------------------------------ places
 
-  const religion = agent.religionId ? sim.religions.get(agent.religionId) : null;
-  const beliefs = [...agent.beliefs].sort((a, b) => b.confidence - a.confidence);
-  const habits = agent.habits.map((h) => ACTIVITIES[h].label).join(', ');
+export function PlaceInspector({
+  sim,
+  place,
+  onClose,
+  onSelect,
+}: {
+  sim: Simulation;
+  place: Structure;
+  onClose: () => void;
+  onSelect: (id: string) => void;
+}) {
+  const religion = place.religionId ? sim.religions.get(place.religionId) : null;
+  const here = sim.living.filter((a) => dist(a.pos, place.pos) < siteRadius(place) + 1.5);
+  const holders = place.lineage ? sim.living.filter((a) => a.beliefs.some((b) => b.lineage === place.lineage)) : [];
 
   return (
-    <div className="panel">
-      <h3>{agent.name}</h3>
-      <div className="sub">
-        {ACTIONS[agent.action].label}
-        {religion && (
-          <>
-            {' '}· <span style={{ color: religion.colour }}>{religion.name}</span>
-            {religion.prophetId === agent.id && ' · speaks for them'}
-          </>
-        )}
-      </div>
-
-      <h4>Body</h4>
-      <div className="needs">
-        {(
-          [
-            ['Food', agent.needs.food],
-            ['Water', agent.needs.water],
-            ['Warmth', agent.needs.warmth],
-            ['Safety', agent.needs.safety],
-            ['Company', agent.needs.social],
-            ['Brack', agent.needs.brack],
-            ['Vigour', agent.needs.vigour],
-            ['Health', agent.health],
-          ] as const
-        ).map(([label, value]) => (
-          <Fragment key={label}>
-            <span>{label}</span>
-            <div className={`bar${value < 0.25 ? ' avoid' : ''}`}>
-              <i style={{ width: `${value * 100}%` }} />
+    <div className="inspector">
+      <header className="ins-head">
+        <div className="place-mark">
+          {place.lineage ? <Sigil id={place.lineage} size={40} /> : <Icon name="place" size={28} />}
+        </div>
+        <div className="who">
+          <h2>{capitalise(structureLabel(place))}</h2>
+          <div className="act-now">{structureDescription(place)}</div>
+          {religion && (
+            <div className="faith" style={{ color: religion.colour }}>
+              {religion.name}
             </div>
-          </Fragment>
-        ))}
-      </div>
-
-      {agent.strayingSince !== null && (
-        <p className="note" style={{ color: 'var(--blood)' }}>
-          Short of brack. They have stopped answering and are walking away from the village.
-        </p>
-      )}
-
-      <h4>Why they are doing that</h4>
-      <p className="note">
-        Every turn they score every action they could take and take the best one. Nothing chose
-        this for them; these are the numbers.
-      </p>
-      <div className="weighing">
-        {agent.deliberation.length === 0 && <span className="empty">Nothing scored yet.</span>}
-        {agent.deliberation.map((option, i) => {
-          const top = agent.deliberation[0].score || 1;
-          return (
-            <div key={option.kind} className={i === 0 ? 'option on' : 'option'}>
-              <span>{ACTIONS[option.kind].label}</span>
-              <div className="bar">
-                <i style={{ width: `${Math.min(100, (option.score / top) * 100)}%` }} />
-              </div>
-              <b>{option.score >= 8 ? option.score.toFixed(0) : option.score.toFixed(2)}</b>
-            </div>
-          );
-        })}
-      </div>
-      {agent.deliberation[0] && agent.deliberation[0].score >= 8 && (
-        <p className="note faint">
-          Above eight, a pull is strong enough to break whatever they had committed to — which is
-          the whole of what used to be a separate pass for critical needs plus three hand-written
-          interruptions.
-        </p>
-      )}
-
-      {agent.pressure > 0.15 && (
-        <>
-          <h4>What is bearing on them</h4>
-          <p className="note" style={{ color: 'var(--blood)' }}>
-            {readPressure(agent) ?? 'Somebody is leaning on them.'} This is the sum of what every
-            Vesk near them is contributing, and it decays when they stop.
-          </p>
-          <div className="bar avoid">
-            <i style={{ width: `${agent.pressure * 100}%` }} />
-          </div>
-        </>
-      )}
-
-      {agent.lastMeeting && (
-        <>
-          <h4>Last encounter — {agent.lastMeeting.withName}</h4>
-          <p className="note">
-            {readHalf(agent.lastMeeting.field, agent.lastMeeting.exchange)}. Afterwards it read as{' '}
-            <em>{agent.lastMeeting.reading.replace(/_/g, ' ')}</em> — but that name was put on it
-            once it was over, and had no part in deciding it.
-          </p>
-          <div className="field">
-            {FIELD_ROWS.filter((row) => Math.abs(agent.lastMeeting!.field[row.key]) > 0.02).map(
-              (row) => (
-                <Fragment key={row.key}>
-                  <span title={row.hint}>{row.label}</span>
-                  <div className="bar thin">
-                    <i style={{ width: `${Math.abs(agent.lastMeeting!.field[row.key]) * 100}%` }} />
-                  </div>
-                </Fragment>
-              ),
-            )}
-          </div>
-          <div className="outcome">
-            {(
-              [
-                ['idea passed', agent.lastMeeting.exchange.transmission],
-                ['ground given', agent.lastMeeting.exchange.concession],
-                ['dug in', agent.lastMeeting.exchange.hardening],
-                ['offence taken', agent.lastMeeting.exchange.enmity],
-                ['warmth', agent.lastMeeting.exchange.affinity],
-                ['drawn to join in', agent.lastMeeting.exchange.entrainment],
-                ['weight brought', agent.lastMeeting.exchange.coercion],
-              ] as const
-            )
-              .filter(([, v]) => v > 0.01)
-              .map(([label, v]) => (
-                <span key={label}>
-                  {label} <b>{v.toFixed(2)}</b>
-                </span>
-              ))}
-          </div>
-        </>
-      )}
-
-      {(() => {
-        // Who this person is actually at odds with, and what about. Both of
-        // these are live emergent state rather than anything anybody set.
-        const shunned = sim.living.filter((a) => a.id !== agent.id && avoids(agent, a));
-        const disputes = sim.living
-          .filter((a) => a.id !== agent.id)
-          .map((a) => ({ who: a, pairs: quarrels(agent, a) }))
-          .filter((d) => d.pairs.length > 0)
-          .slice(0, 3);
-        if (!shunned.length && !disputes.length) return null;
-        return (
-          <>
-            <h4>At odds with</h4>
-            {shunned.length > 0 && (
-              <p className="note">
-                {shunned.map((a) => a.name).join(', ')} — enough ill feeling that they physically
-                keep away from each other now. A feud partitions the village on the ground, and
-                the two halves stop hearing each other's ideas.
-              </p>
-            )}
-            {disputes.map((d) => (
-              <p key={d.who.id} className="note faint">
-                <b>{d.who.name}</b> holds that {sim.beliefClause(d.pairs[0][1])}. They cannot both
-                be right, and neither of them has any new evidence.
-              </p>
-            ))}
-          </>
-        );
-      })()}
-
-      <h4>Temperament</h4>
-      <div className="traits">
-        {Object.entries(agent.traits).map(([name, value]) => (
-          <div key={name}>
-            <span style={{ textTransform: 'capitalize', color: 'var(--ink-dim)' }}>{name}</span>
-            <span>{Math.round(value * 100)}</span>
-          </div>
-        ))}
-      </div>
-
-      {agent.veneration > 0.15 && (
-        <>
-          <h4>What people do around them</h4>
-          <p className="note">
-            {agent.veneration > 0.45
-              ? 'People perform their rites in front of this person now, rather than at the sky. If they die, the name will outlive them.'
-              : 'A few people have started doing things where this person can see.'}
-          </p>
-          <div className="bar warm">
-            <i style={{ width: `${agent.veneration * 100}%` }} />
-          </div>
-        </>
-      )}
-
-      {agent.descendantOf.length > 0 && (
-        <p className="note" style={{ marginTop: 8 }}>
-          Of the line of {agent.descendantOf.join(', ')}.
-        </p>
-      )}
-
-      <h4>Influence</h4>
-      <p className="note">
-        {(() => {
-          const spread = new Set(
-            sim.living
-              .filter((a) => a.id !== agent.id)
-              .flatMap((a) => a.beliefs.filter((b) => b.originId === agent.id).map((b) => b.lineage)),
-          ).size;
-          const carriers = sim.living.filter((a) =>
-            a.beliefs.some((b) => b.originId === agent.id),
-          ).length;
-          if (!spread) return 'Nobody is repeating anything they started.';
-          return `${carriers} ${carriers === 1 ? 'person is' : 'people are'} carrying ${spread} ${spread === 1 ? 'idea' : 'ideas'} that started with them.`;
-        })()}
-        {agent.news && ' Right now they are looking for someone to tell.'}
-      </p>
-
-      <h4>Habits</h4>
-      <p className="note">{habits}. These are the things belief attaches itself to.</p>
-
-      {agent.testimony && (
-        <>
-          <h4>In their own words</h4>
-          <p className="testimony">{agent.testimony.text}</p>
-        </>
-      )}
-
-      <h4>What they believe — {beliefs.length}</h4>
-      {beliefs.length === 0 && (
-        <p className="empty">Nothing yet. Nothing strange enough has happened to them.</p>
-      )}
-
-      {beliefs.map((belief) => {
-        const resistance = extinctionResistance(belief);
-        return (
-          <div key={belief.id} className={`belief${belief.mode === 'avoid' ? ' avoid' : ''}`}>
-            <div className="line">{sim.beliefLine(belief)}</div>
-            <div className={`bar${belief.mode === 'avoid' ? ' avoid' : ''}`}>
-              <i style={{ width: `${belief.confidence * 100}%` }} />
-            </div>
-            <div className="meta">
-              <span>{Math.round(belief.confidence * 100)}% sure</span>
-              <span>
-                {belief.hits}✓ {belief.misses}✗
-              </span>
-              <span className="schedule">
-                {belief.schedule.slice(-12).map((hit, i) => (
-                  <i key={i} className={hit ? 'hit' : ''} />
+          )}
+        </div>
+        <button className="ghost" onClick={onClose} aria-label="Close">
+          <Icon name="close" />
+        </button>
+      </header>
+      <div className="ins-body">
+        {place.origin && (
+          <Section title={`Since ${formatTick(place.origin.tick)}`}>
+            <p className="line">{place.origin.account}</p>
+            {place.origin.founders.length > 0 && (
+              <p className="line faint">
+                {place.origin.founders.map((id, i) => (
+                  <Fragment key={id}>
+                    {i > 0 && ', '}
+                    {sim.agentsById.get(id)?.name ?? 'someone now gone'}
+                  </Fragment>
                 ))}
-              </span>
-              {resistance > 0.35 && <span title="Answered irregularly, so silence proves nothing">stubborn</span>}
-              {belief.revealed && <span title="Came from a sermon, not from experience">revealed</span>}
-            </div>
+              </p>
+            )}
+          </Section>
+        )}
+        {holders.length > 0 && (
+          <Section title="Held by">
+            <p className="line">
+              {holders.length} of {sim.living.length} still hold what it stands for.
+            </p>
+          </Section>
+        )}
+        <Section title="Here now">
+          {here.length === 0 && <p className="faint">Nobody.</p>}
+          <div className="roster compact">
+            {here.slice(0, 8).map((a) => (
+              <button key={a.id} className="person" onClick={() => onSelect(a.id)}>
+                <Portrait agent={a} tick={sim.tick} size={34} />
+                <span className="name">{a.name}</span>
+                <span className="act">
+                  <i>{ACTIVITIES[a.activity].glyph}</i>
+                  {ACTIVITIES[a.activity].label}
+                </span>
+              </button>
+            ))}
           </div>
-        );
-      })}
-
-      {agent.expectations.length > 0 && (
-        <>
-          <h4>Waiting for</h4>
-          <p className="note">
-            {agent.expectations
-              .map((e) => e.outcome)
-              .filter((v, i, a) => a.indexOf(v) === i)
-              .join(', ')}
-            . They have done their part and are watching the sky. This is the moment your answer
-            counts for the most.
-          </p>
-        </>
-      )}
+        </Section>
+      </div>
     </div>
   );
 }
+
+// ------------------------------------------------------------------ parts
+
+export function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="sec">
+      <h4>{title}</h4>
+      {children}
+    </section>
+  );
+}
+
+export function Meter({ value, tone }: { value: number; tone?: 'warn' | 'gold' | 'cool' | 'faint' }) {
+  return (
+    <div className={`meter${tone ? ` ${tone}` : ''}`}>
+      <i style={{ width: `${Math.max(0, Math.min(1, value)) * 100}%` }} />
+    </div>
+  );
+}
+
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

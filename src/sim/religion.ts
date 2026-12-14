@@ -4,13 +4,20 @@ import { ACTIVITIES } from './activities';
 import { deityEpithet, deityName, religionColour, religionName } from './names';
 import { perform } from './agent';
 import { activitiesIn, peopleIn } from './terms';
+import { outcomeNoun } from './beliefs';
 import type { Belief } from './types';
 import { EVENTS, type Agent, type Deity, type EventKind, type Religion, type Vec, type WorldEvent } from './types';
 import type { Simulation } from './sim';
 
 /** The act at the heart of a creed, for the moment they all do it together. */
+/**
+ * What a congregation does together for this rule. Only a gesture can be a rite
+ * at the high place: a rule like "hunting in company brings a catch" is kept on
+ * the hunt, not by forty people miming a hunt on a hilltop. Where the rule names
+ * no gesture they kneel together, which is what gathering to ask looks like.
+ */
 function riteAct(belief: Belief) {
-  return activitiesIn(belief.subject)[0] ?? 'kneel';
+  return activitiesIn(belief.subject).find((a) => !ACTIVITIES[a].work) ?? 'kneel';
 }
 
 export const RITE_INTERVAL = days(2.6);
@@ -478,22 +485,77 @@ function maybeSchism(sim: Simulation, religion: Religion, members: Agent[]): voi
       .length / religion.doctrine.length;
 
   const dissenters = members.filter((m) => agreement(m) < 0.34 && m.id !== religion.prophetId);
-  if (dissenters.length < 4 || dissenters.length / members.length < 0.4) return;
+  if (dissenters.length < 4 || dissenters.length / members.length < 0.35) return;
 
-  const shared = topLineages(dissenters, 2);
-  const cohesion = shared.length
-    ? shared.reduce(
-        (acc, l) => acc + dissenters.filter((d) => d.beliefs.some((b) => b.lineage === l)).length,
-        0,
-      ) /
-      (shared.length * dissenters.length)
-    : 0;
-  if (shared.length < 2 || cohesion < 0.6) return;
+  // What walks out is a *faction*: the dissenters who share one rival practice,
+  // held firmly, that is not in the creed. Not every lukewarm member - most of
+  // those have no strong view of anything and stay where they are. Sects split
+  // on what is *done* far more than on whole rival systems, and they split
+  // small: a handful leaving over one rite is the ordinary shape of a schism.
+  //
+  // (It used to need two rival lineages held by 60% of *all* dissenters. That
+  // was reachable while everybody held eight ideas; with one or two each, the
+  // lukewarm majority of dissenters diluted every faction below the bar, and
+  // congregations never came apart.)
+  const firm = new Map<string, number>();
+  for (const d of dissenters) {
+    for (const b of d.beliefs) {
+      if (b.confidence < 0.25 || religion.doctrine.includes(b.lineage)) continue;
+      firm.set(b.lineage, (firm.get(b.lineage) ?? 0) + 1);
+    }
+  }
+  let rival: string | null = null;
+  let most = 0;
+  for (const [lineage, n] of firm) if (n > most) [rival, most] = [lineage, n];
+  const bar = Math.max(3, members.length * 0.1);
 
   const deity = sim.deities.get(religion.deityId);
   if (!deity) return;
+
+  if (rival && most >= bar) {
+    const faction = dissenters.filter((d) => d.beliefs.some((b) => b.lineage === rival && b.confidence >= 0.2));
+    if (faction.length >= 3) {
+      religion.lastSchismTick = sim.tick;
+      foundReligion(sim, deity, faction, religion, rival);
+      return;
+    }
+  }
+
+  /**
+   * Or a way of doing things. Hunters who all kneel, offer and clap before
+   * going out - because that is how the best of them did it - and a prophet
+   * who does not: nobody needs a rival doctrine to stop standing with
+   * somebody who does it wrong. Copied practices carry no lineage, so they are
+   * matched by what is done and before what.
+   */
+  const prophet = religion.prophetId ? sim.agentsById.get(religion.prophetId) : undefined;
+  const keyOf = (p: { before: string; acts: string[] }) => `${p.before}:${p.acts.join('+')}`;
+  const theirs = new Set((prophet?.practices ?? []).map(keyOf));
+  const ways = new Map<string, Agent[]>();
+  for (const d of dissenters) {
+    for (const p of d.practices ?? []) {
+      if (p.kept < 1) continue;
+      const k = keyOf(p);
+      if (theirs.has(k)) continue;
+      const list = ways.get(k);
+      if (list) list.push(d);
+      else ways.set(k, [d]);
+    }
+  }
+  let way: string | null = null;
+  let followers: Agent[] = [];
+  for (const [k, list] of ways) if (list.length > followers.length) [way, followers] = [k, list];
+  if (!way || followers.length < bar) return;
+
   religion.lastSchismTick = sim.tick;
-  foundReligion(sim, deity, dissenters, religion);
+  foundReligion(sim, deity, followers, religion);
+  const [before, acts] = way.split(':');
+  const done = acts.split('+').map((a) => ACTIVITIES[a as keyof typeof ACTIVITIES].gerund);
+  const leader = prophet ? prophet.name : 'the old faith';
+  sim.note(
+    'schism',
+    `It was over ${done.join(', ')} before going ${before === 'hunt' ? 'after game' : 'fishing'}. ${leader} never did.`,
+  );
 }
 
 /**
@@ -606,7 +668,7 @@ function performRite(sim: Simulation, religion: Religion, present: Agent[]): voi
   sim.riteFlash = { pos: religion.holySite, until: sim.tick + days(0.45), colour: religion.colour };
   sim.note(
     'rite',
-    `${present.length} of ${religion.name} ${ACTIVITIES[riteAct(exemplar)].verb} together at the high place. They are waiting for ${EVENTS[exemplar.outcome].label.toLowerCase()}.`,
+    `${present.length} of ${religion.name} ${ACTIVITIES[riteAct(exemplar)].verb} together at the high place. They are asking for ${outcomeNoun(exemplar.outcome)}.`,
   );
 
   const prophet = religion.prophetId ? sim.agentsById.get(religion.prophetId) : undefined;

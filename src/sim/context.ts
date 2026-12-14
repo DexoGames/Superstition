@@ -86,24 +86,10 @@ export function regionName(sim: Simulation, region: number): string {
 }
 
 /**
- * How far through the day it is, 0 at midnight. The offset starts a new world in
- * the morning rather than in the small hours, so the first thing you see is a
- * village at work.
+ * The clock lives in time.ts now, alongside the dayparts and the moon; these are
+ * re-exported because half the simulation asks context.ts what time it is.
  */
-export function timeOfDay(tick: number): number {
-  return ((tick + DAY * 0.32) % DAY) / DAY;
-}
-
-export function isNight(tick: number): boolean {
-  const t = timeOfDay(tick);
-  return t < 0.22 || t > 0.82;
-}
-
-/** 0 in the dead of night, 1 at midday. Drives both behaviour and lighting. */
-export function daylight(tick: number): number {
-  const t = timeOfDay(tick);
-  return Math.max(0, Math.min(1, (Math.sin((t - 0.25) * Math.PI * 2) + 1) / 2) ** 0.7);
-}
+export { timeOfDay, isNight, daylight } from './time';
 
 /**
  * Everything true about a person's circumstances right now.
@@ -125,10 +111,8 @@ export function facetsFor(sim: Simulation, agent: Agent): FacetId[] {
   }
   out.push(near >= 2 ? 'in_group' : near === 0 ? 'alone' : 'in_group');
 
-  // Time
-  const t = timeOfDay(sim.tick);
-  if (isNight(sim.tick)) out.push('at_night');
-  else if (t < 0.32) out.push('at_dawn');
+  // Time is not a facet any more: every record carries its daypart, its day and
+  // the moon, and a belief reaches them through the `time` and `moon` leaves.
 
   // Weather
   if (rainAt(sim.weather, agent.pos) > 0.3) out.push('in_rain');

@@ -17,7 +17,7 @@ A congregation: a god, a body of orthodox lineages, a holy site, a rite calendar
 
 **`entrenchment` is the "faiths harden with age" mechanism.** It grows toward how settled the congregation is (`religion.ts:431`), rises with rites kept and with the share born into the faith rather than convinced of it, and drops on shock (`:428`). It then feeds back in two places: the schism threshold (`:400` — `0.3 - entrenchment * 0.22`, but `0.45` flat during a crisis) and a straight resistance roll (`:471`). So an old faith is hard to split *except* in a crisis, which is exactly the intended behaviour and is why crisis windows matter.
 
-**`schismOf` and `lastSchismTick`** make splits traceable and rate-limited — a congregation cannot split every other week.
+**`schismOf` and `lastSchismTick`** make splits traceable and rate-limited — a congregation cannot split every other week. A split needs dissent (≥4 members, ≥35% of the congregation, agreeing with under a third of the creed), and then what walks out is a *faction*: the dissenters who firmly (≥0.25) hold one rival, non-creedal practice, at least 3 of them and a tenth of the congregation (`maybeSchism`). The new sect is founded on that practice. It used to take every dissenter and need two rival lineages held by 60% of them, which the lukewarm majority of dissenters diluted below the bar once a Vesk held one or two ideas rather than eight. A congregational rite performs only a gesture (`riteAct`); a creed about work ("hunting in company brings a catch") is knelt for, not mimed on the hilltop.
 
 **`riteState` is a two-phase state machine** (`'idle' | 'gathering'`), because a rite is a gathering that has to assemble before it can happen; people walking toward a cairn is a visible, interruptible state.
 

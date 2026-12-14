@@ -21,22 +21,25 @@ These cost real time in this project and no file states them.
 | Change | Open these |
 |---|---|
 | how beliefs form, or what they can be about | [Hunch](../objects/belief/hunch.md) **first** — belief is accumulated now, not drawn — then [attribution](../processes/attribution.md), [Term](../objects/belief/term.md), [Belief](../objects/belief/belief.md), [Experience](../objects/belief/experience.md) |
+| what a belief makes them *do* (refusals, waiting, pre-task rites, reactions to breaking a rule) | [conduct](../objects/agent/conduct.md), then [agent-turn](../processes/agent-turn.md) |
 | any rate, interval or duration | [time](../objects/world/time.md) |
 | where the village is, or why it moves | nothing to open: `recentre` (`economy.ts:155`) is six lines and there is no migration system. The village is where the roofs and the people are; dread moves the people. |
 | what confirms or refutes a belief | [Expectation](../objects/belief/expectation.md), [attribution](../processes/attribution.md) — check the `prevent` branch at `beliefs.ts:431` before touching anything |
 | what a Vesk does with its turn | [agent-turn](../processes/agent-turn.md), [action](../objects/agent/action.md), [Needs and Traits](../objects/agent/needs-and-traits.md), [the Vesk](../objects/agent/vesk.md) |
 | any survival or balance number | [the Vesk](../objects/agent/vesk.md), [agent-turn](../processes/agent-turn.md), then **fact 1 above** |
-| how ideas spread | [encounter](../processes/encounter.md), [transmission](../processes/transmission.md), [Belief](../objects/belief/belief.md) — spreading is one region of one function now, not a path |
+| how ideas spread | [encounter](../processes/encounter.md), [transmission](../processes/transmission.md), [trust](../objects/agent/trust.md), [Belief](../objects/belief/belief.md) — spreading is one region of one function now, not a path; every road is scaled by `trustIn` |
+| what a failed rite does to the holder (doubt, digging in, uncertainty) | [trust](../objects/agent/trust.md) — `disconfirmBelief` takes an `error`; only a hard failure (≥0.5) can make a committed holder dig in |
 | anything two Vesk do to each other | [encounter](../processes/encounter.md), [encounter-field](../objects/agent/encounter-field.md) — and read the tuning note before touching a coefficient in `resolve` |
 | what a Vesk can *do* | [action](../objects/agent/action.md) — one value in `ACTIONS`; the mapped type will not let you forget a case |
 | any decision function | [Effect](../objects/runtime/effect.md) — return effects, do not write |
 | the Saga, the live feed, or any prose | [narrative](../objects/story/narrative.md) — all pure output |
-| gods, sects, schism, rites | [rites-and-gods](../processes/rites-and-gods.md), [Deity](../objects/religion/deity.md), [Religion](../objects/religion/religion.md) |
+| gods, sects, schism, rites | [rites-and-gods](../processes/rites-and-gods.md), [Deity](../objects/religion/deity.md), [Religion](../objects/religion/religion.md) — a schism can split on a shared rival belief *or* a shared copied practice the prophet does not keep |
 | the weather or a god power | [Weather](../objects/world/weather.md), [PowerDef](../objects/runtime/powers.md), [WorldEvent](../objects/world/world-event.md) |
 | the ground, terrain, or settlement siting | [World and Tile](../objects/world/world-and-tile.md) — read the siting note; three attempts at giving villages elbow room each made survival worse and were reverted |
 | anything built on the map | [Structure](../objects/world/structure.md), [rites-and-gods](../processes/rites-and-gods.md) |
 | adding an activity or a facet | [region-and-time](../objects/world/region-and-time.md), [Term](../objects/belief/term.md), [Experience](../objects/belief/experience.md), and `poseFor` (`src/ui/Figure.ts:51`) or it draws as a default stance |
-| adding an `EventKind` | [WorldEvent](../objects/world/world-event.md) — needs an `EVENTS` entry, an `applyPhysics` branch, and a `rollNaturalEvent` row, or it can only ever be player-caused |
+| adding an `EventKind` | [WorldEvent](../objects/world/world-event.md) — needs an `EVENTS` entry, an `applyPhysics` branch, and a `rollNaturalEvent` row, or it can only ever be player-caused (a *personal* kind instead goes in `PERSONAL_EVENTS` and is emitted with a `subjectId`) |
+| hunting, fishing, game, fish, meat, injuries at work | [game-and-fish](../objects/world/game-and-fish.md) — check deaths and stored wood over ≥ 12 seeds; hunting competes with chopping for labour |
 | adding an `Agent` field | [Agent](../objects/agent/agent.md) — `makeAgent` **and** the stubs in `test/mechanisms.ts`, which have broken on exactly this four times |
 | the game, or the commandment | [Covenant](../objects/runtime/covenant.md) — matching is exact on `termKey`, so a term-serialisation change makes commandments unwinnable |
 | story sifting or the Saga | [Arc](../objects/story/arc.md), [StoryRecord](../objects/story/story-record.md) — renaming a `StoryKind` silently breaks patterns with no type error |

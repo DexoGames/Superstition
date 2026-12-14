@@ -1,20 +1,18 @@
 import { Rng, clamp01, dist, nextId, resetIds } from './rng';
 import { days, oncePer, perDay } from './time';
 import { REGION_COUNT, regionName as regionNameOf, regionAt, daylight, isNight } from './context';
-import { activitiesIn } from './terms';
+import { MOON_PHRASE, PART_PHRASE, activitiesIn, termKey } from './terms';
 import { updateEconomy, makeStructure, warmthAt } from './economy';
 import { World } from './world';
 import { initialWeather, rollNaturalEvent, stepWeather } from './weather';
 import { FAVOUR_REGEN, MAX_FAVOUR, POWER_BY_ID, type PowerId } from './powers';
-import { ACTIVITIES } from './activities';
+import { ACTIVITIES, FACETS } from './activities';
 import { makeAgent, perform, updateAgent } from './agent';
 import { LlmLayer } from './llm';
 import {
-  adopt,
   beliefClause,
   beliefText,
   maybeFuse,
-  maybeProtective,
   decayBeliefs,
   HUNCH_SWEEP,
   decayHunches,
@@ -39,6 +37,8 @@ import {
   type EncounterCtx,
 } from './interaction';
 import { readMeeting } from './reading';
+import { chronicleLine, hear, keepPractices, scold, teachKin, watchOutcome } from './observe';
+import { forgetPeople, met } from './trust';
 import {
   decoyStruck,
   structureDescription,
@@ -48,6 +48,7 @@ import {
 } from './structures';
 import {
   EVENTS,
+  PERSONAL_EVENTS,
   type Agent,
   type Belief,
   type ChronicleEntry,
@@ -60,6 +61,7 @@ import {
   type ActivityId,
   type Religion,
   type Structure,
+  type Term,
   type SimParams,
   type Arc,
   type StatSample,
@@ -142,7 +144,8 @@ export class Simulation {
    */
   village: Vec = { x: 0, y: 0 };
   /** The communal pile. Wood becomes houses and fires; grain becomes dinner. */
-  store = { wood: 14, grain: 12 };
+  /** Meat is game and fish together. It feeds like grain and rots in days. */
+  store = { wood: 14, grain: 12, meat: 0 };
   regionNames: (string | null)[] = new Array(REGION_COUNT).fill(null);
 
   favour = 45;
@@ -246,6 +249,8 @@ export class Simulation {
 
   step(): void {
     this.tick += 1;
+    // Everything in the turn that reads the belief context reads this clock.
+    this.ctx.tick = this.tick;
     this.favour = Math.min(MAX_FAVOUR, this.favour + FAVOUR_REGEN);
     this.shake *= SHAKE_DECAY;
 
@@ -264,9 +269,11 @@ export class Simulation {
     for (const agent of this.agents) {
       if (!agent.alive) continue;
       updateAgent(this, agent);
+      keepPractices(this, agent);
       structureEffects(this, agent);
       resolveExpectations(this.ctx, agent);
-      if (this.tick % HUNCH_SWEEP === 0) decayHunches(agent);
+      if (this.tick % HUNCH_SWEEP === 0) decayHunches(agent, this.tick);
+      if (this.tick % days(1) === 0) forgetPeople(agent, (id) => this.agentsById.get(id)?.alive === true);
       this.settleDread(agent);
       for (const lost of decayBeliefs(agent)) {
         // Only worth remembering if they really held it once.
@@ -277,11 +284,14 @@ export class Simulation {
           lineage: lost.lineage,
           detail: `${this.beliefClause(lost)}.`,
         });
-        this.note('belief', `${agent.name} has stopped saying that ${this.beliefClause(lost)}.`);
+        // The sifter keeps every one; the chronicle only the ones that were
+        // theirs. Letting go of something a neighbour once said is not news.
+        if (!lost.heard && lost.hits >= 3) {
+          this.note('belief', `${agent.name} has stopped saying that ${this.beliefClause(lost)}.`);
+        }
       }
       this.maybeZeal(agent);
       this.maybeCompound(agent);
-      this.maybeWard(agent);
       coolOff(agent);
       if (agent.health <= 0) this.kill(agent);
     }
@@ -364,15 +374,12 @@ export class Simulation {
    */
   private settleDread(agent: Agent): void {
     if (!agent.dread || this.tick <= agent.dread.until) return;
-    const feared = agent.dread.outcome;
     const born = wardOff(this.ctx, agent);
     agent.dread = null;
     if (!born) return;
     agent.feel = { kind: 'epiphany', until: this.tick + days(0.6) };
-    this.note(
-      'belief',
-      `${agent.name} has been waiting for ${EVENTS[feared].label.toLowerCase()} and it has not come. ${this.beliefLine(born)}`,
-    );
+    agent.says = { text: truncate(this.beliefLine(born), 74), until: this.tick + days(0.4) };
+    this.note('belief', this.formationLine(agent, born));
     record(this, 'belief_formed', {
       actor: agent.id,
       actorName: agent.name,
@@ -415,28 +422,46 @@ export class Simulation {
   }
 
   /**
-   * A dreaded thing that has conspicuously *not* happened.
-   *
-   * Somebody frightened, who has lately been doing something unusual, may decide
-   * the one is holding off the other. This needs no evidence at all, which is why
-   * protective rites spread so easily and die so hard.
+   * The chronicle's one line for a belief being formed: the episode that did it,
+   * told as it happened. What they now believe is not stated here - it shows in
+   * what they do next, and in what they say if you click on them.
    */
-  private maybeWard(agent: Agent): void {
-    if (agent.needs.safety > 0.75) return;
-    if (!this.rng.chance(oncePer(3470) * (0.3 + agent.traits.anxiety))) return;
+  formationLine(agent: Agent, belief: Belief): string {
+    const evidence = belief.evidence ?? [];
+    const last = evidence[evidence.length - 1];
+    if (!last) return `${agent.name} goes quiet, thinking something over.`;
+    const tally =
+      evidence.length >= 3
+        ? ' It had gone that way before.'
+        : evidence.length === 2
+          ? ' It was not the first time.'
+          : ' Once was enough.';
+    return `${last.text}${tally}`;
+  }
 
-    const feared = agent.beliefs.find((b) => b.mode === 'avoid' && b.confidence > 0.4);
-    const kind = feared?.outcome ?? this.rng.pick(['lightning', 'storm', 'blight', 'illness'] as const);
-    const born = maybeProtective(this.ctx, agent, kind);
-    if (!born) return;
-    agent.feel = { kind: 'epiphany', until: this.tick + days(0.6) };
-    this.note('belief', `${agent.name}: ${this.beliefLine(born)}`);
+  /** A failed rite explained by doing it more exactly. */
+  private refinementLine(agent: Agent, belief: Belief, added: Term): string {
+    const how =
+      added.t === 'time'
+        ? PART_PHRASE[added.part]
+        : added.t === 'moon'
+          ? MOON_PHRASE[added.phase]
+          : added.t === 'place'
+            ? `in ${regionNameOf(this, added.region)}`
+            : added.t === 'facet'
+              ? FACETS[added.facet].phrase
+              : 'differently';
+    const what = EVENTS[belief.outcome].label.toLowerCase();
+    return belief.mode === 'prevent'
+      ? `The ${what} came anyway. ${agent.name} decides it was not done right, and from now on does it only ${how}.`
+      : `No ${what} came. ${agent.name} decides it was not done right, and from now on does it only ${how}.`;
   }
 
   carryNews(agent: Agent, belief: Belief): void {
     agent.news = { beliefId: belief.id, told: [], until: this.tick + days(2.1) };
     agent.says = { text: truncate(this.beliefLine(belief), 74), until: this.tick + days(1) };
-    this.note('belief', `${agent.name} goes looking for someone to tell.`);
+    // No line for it. Somebody hurrying across the village to find an ear is
+    // something you watch happen on the map, not something to be told.
   }
 
   // -------------------------------------------------------------- rendering
@@ -468,11 +493,24 @@ export class Simulation {
       born: this.tick,
       activity,
     });
+    // Falling in with somebody is drawn, every time, as the group it makes. It
+    // is only *said* when it is new: the first time this many of them have done
+    // this together in this place for a while. Dozens of lines a day of "four of
+    // them hummed together" was the chronicle narrating what the map already
+    // shows, and burying everything that was actually news.
     if (all.length >= 3) {
-      this.note(
-        'rite',
-        `${all.length} of them ${ACTIVITIES[activity].verb} together at ${placeName(this.world, centre)}, following ${initiator.name}.`,
-      );
+      const where = placeName(this.world, centre);
+      const key = activity;
+      const last = this.gatheringsNoted.get(key);
+      const biggest = this.gatheringsNoted.get(`${key}|n`) ?? 0;
+      if (last === undefined || this.tick - last > days(6) || all.length >= biggest + 3) {
+        this.gatheringsNoted.set(key, this.tick);
+        this.gatheringsNoted.set(`${key}|n`, Math.max(biggest, all.length));
+        this.note(
+          'rite',
+          `${all.length} of them ${ACTIVITIES[activity].verb} together at ${where}, following ${initiator.name}.`,
+        );
+      }
     }
   }
 
@@ -500,7 +538,11 @@ export class Simulation {
     if (divine) this.causedByGod[kind] = (this.causedByGod[kind] ?? 0) + 1;
     else this.causedByNature[kind] = (this.causedByNature[kind] ?? 0) + 1;
 
-    if (EVENTS[kind].valence < -0.3) {
+    // A personal outcome happened *to* somebody, not over a place: it strikes no
+    // decoy, scars no ground, and the sky is not said to have done it.
+    const personal = PERSONAL_EVENTS.has(kind);
+
+    if (EVENTS[kind].valence < -0.3 && !personal) {
       this.lastStrike[kind] = { ...event.pos };
       decoyStruck(this, kind, event.pos);
     }
@@ -510,7 +552,7 @@ export class Simulation {
 
     // Villagers cannot tell a divine event from a natural one. Neither can the
     // chronicle - it only records that the sky did something.
-    if (kind !== 'birth' && kind !== 'death') {
+    if (kind !== 'birth' && kind !== 'death' && !personal) {
       this.note(divine ? 'divine' : 'event', `${capitalise(EVENTS[kind].phrase)} over ${placeName(this.world, event.pos)}.`);
     }
 
@@ -518,6 +560,9 @@ export class Simulation {
       if (!agent.alive) continue;
       perceiveEvent(this.ctx, agent, event);
     }
+    // And then what each of them made of what *other people* were doing when it
+    // came - the main road by which a hunter's luck becomes a village's lore.
+    watchOutcome(this, event);
 
     return event;
   }
@@ -634,6 +679,18 @@ export class Simulation {
         weather.cloud = clamp01(weather.cloud + 0.4 * m);
         break;
       }
+      case 'injury': {
+        // Hurt at the work: the one it happened to, and nobody else.
+        const hurt = event.subjectId ? this.agentsById.get(event.subjectId) : null;
+        if (hurt?.alive) {
+          hurt.health = clamp01(hurt.health - 0.22 * m);
+          hurt.needs.safety = clamp01(hurt.needs.safety - 0.5 * m);
+          if (hurt.health <= 0) this.kill(hurt, 'hurt at the work');
+        }
+        break;
+      }
+      // A catch or an empty trip changes nothing but the store, and the store is
+      // the trip's business (hunting.ts), not the event's.
       // sunbeam, rainbow, death, birth and illness change nothing in the world.
       default:
         break;
@@ -746,6 +803,7 @@ export class Simulation {
           missRate: 0.15,
           bornTick: this.tick,
         });
+        (child.learnedFrom ??= {})[belief.lineage] = { from: parent.id, how: 'kin' };
         if (belief.deityId && !child.deityIds.includes(belief.deityId)) {
           child.deityIds.push(belief.deityId);
         }
@@ -820,6 +878,8 @@ export class Simulation {
   resolveMeeting(a: Agent, b: Agent, given?: EncounterCtx): void {
     const ctx = given ?? this.encounterCtx();
     const near = this.witnesses(a, b);
+    // A child at a parent's heel copies before anything is said.
+    teachKin(this, a, b);
     const { effects, meeting } = meet(ctx, a, b, near);
 
     this.lastAdopted = null;
@@ -842,6 +902,9 @@ export class Simulation {
     };
     stamp(a, b, meeting.forward);
     stamp(b, a, meeting.reverse);
+    // Familiarity, and a little warmth or ill feeling, in each direction.
+    met(a, b, meeting.forward.exchange.affinity, meeting.forward.exchange.enmity);
+    met(b, a, meeting.reverse.exchange.affinity, meeting.reverse.exchange.enmity);
 
     if (report.weight > 0.12) {
       this.links.push({
@@ -858,7 +921,15 @@ export class Simulation {
       const listener = spread.originId === a.id ? b : a;
       listener.says = { text: truncate(this.beliefLine(spread), 74), until: this.tick + days(0.8) };
     }
-    if (report.text) this.note(report.noteKind, report.text);
+    // A rule broken in front of somebody who holds it is not argued about; they
+    // are stopped. Same field, read afterwards - nothing chose this in advance.
+    if (report.reading === 'seen_breaking') {
+      const forward = meeting.forward.against === null && meeting.forward.field.contradiction > 0.35;
+      const half = forward ? meeting.forward : meeting.reverse;
+      if (half.offer) scold(this, forward ? a : b, forward ? b : a, half.offer, meeting.heat);
+    }
+    const line = chronicleLine(this, report, meeting, spread);
+    if (line) this.note(report.noteKind, line);
     if (report.story) {
       record(this, report.story.kind, {
         actor: a.id,
@@ -914,6 +985,8 @@ export class Simulation {
 
   /** Who falls in with somebody who has just started doing something. */
   drawIn(agent: Agent, activity: ActivityId): { joiners: Agent[]; effects: Effect[] } {
+    // Only a social act draws anybody in; most of what is performed is not.
+    if (!ACTIVITIES[activity].social) return { joiners: [], effects: [] };
     const nearby: Agent[] = [];
     for (const other of this.agents) {
       if (!other.alive || other.id === agent.id) continue;
@@ -926,7 +999,8 @@ export class Simulation {
 
   /** An idea actually passing over. The structural side of it lives in beliefs.ts. */
   spreadBelief(from: Agent, to: Agent, belief: Belief, heat: number): void {
-    const copy = adopt(this.beliefContext(), from, to, belief);
+    // Mostly what is heard becomes something to watch for, not a conviction.
+    const copy = hear(this, from, to, belief, heat);
     if (!copy) return;
     this.lastAdopted = copy;
     if (heat > 0.5) to.feel = { kind: 'epiphany', until: this.tick + days(0.45) };
@@ -998,7 +1072,9 @@ export class Simulation {
         id: nextId('b'),
         confidence: 0.45,
         revealed: true,
+        heard: true,
       });
+      (adherent.learnedFrom ??= {})[belief.lineage] = { from: prophet.id, how: 'told' };
       if (!adherent.deityIds.includes(religion.deityId)) adherent.deityIds.push(religion.deityId);
       taken += 1;
     }
@@ -1021,6 +1097,16 @@ export class Simulation {
   }
 
   // ---------------------------------------------------------------- helpers
+
+  /** The formation last written up, so others reaching it at once join that line. */
+  private lastFormed: {
+    key: string;
+    tick: number;
+    lineage: string;
+    entry: { text: string };
+    first: string;
+    others: string[];
+  } | null = null;
 
   beliefContext(): BeliefContext {
     this.ctx.tick = this.tick;
@@ -1050,10 +1136,29 @@ export class Simulation {
       onFormed: (agent, belief, event) => {
         const line = this.beliefLine(belief);
         agent.says = { text: truncate(line, 74), until: this.tick + 200 };
-        this.note(
-          'belief',
-          `${agent.name} ${ACTIVITIES[agent.activity].verb}, and then ${EVENTS[event.kind].phrase}. ${line}`,
-        );
+        /**
+         * Several people who lived through the same thing in the same place can
+         * all come away with the same lesson at once - two deaths in a row in
+         * the south fields, and nobody who was there goes back. That is one
+         * idea, held together from the start, not a dozen that happen to agree:
+         * it shares a lineage, and the chronicle says it once.
+         */
+        const same = this.lastFormed;
+        const key = `${event.id}|${belief.outcome}|${belief.mode}|${termKey(belief.subject)}`;
+        if (same && same.key === key && same.tick === this.tick) {
+          belief.lineage = same.lineage;
+          same.others.push(agent.name);
+          const n = same.others.length;
+          const who =
+            n === 1 ? same.others[0]
+            : n === 2 ? `${same.others[0]} and ${same.others[1]}`
+            : `${same.others[0]}, ${same.others[1]} and ${n - 2} more`;
+          same.entry.text = `${same.first} ${who} came away thinking the same.`;
+        } else {
+          this.note('belief', this.formationLine(agent, belief));
+          const entry = this.chronicle[this.chronicle.length - 1];
+          this.lastFormed = { key, tick: this.tick, lineage: belief.lineage, entry, first: entry.text, others: [] };
+        }
         record(this, 'belief_formed', {
           actor: agent.id,
           actorName: agent.name,
@@ -1063,6 +1168,14 @@ export class Simulation {
         });
         this.llm?.testimony(agent, belief, event);
         if (belief.emotion > 0.36 && !agent.news) this.carryNews(agent, belief);
+      },
+      onRefined: (agent, belief, added) => {
+        this.note('belief', this.refinementLine(agent, belief, added));
+      },
+      onDoubleDown: (agent, belief) => {
+        // Surer for it, and they need others to be sure too.
+        agent.feel = { kind: 'epiphany', until: this.tick + days(0.5) };
+        if (!agent.news) this.carryNews(agent, belief);
       },
     };
   }
@@ -1163,8 +1276,19 @@ export class Simulation {
   }
 
   get living(): Agent[] {
-    return this.agents.filter((a) => a.alive);
+    // Asked for many times a tick; who is alive changes only on a birth or a
+    // death, both of which bump the census below.
+    if (this.livingCache && this.livingCache.tick === this.tick && this.livingCache.count === this.agents.length) {
+      const list = this.livingCache.list;
+      if (list.every((a) => a.alive)) return list;
+    }
+    const list = this.agents.filter((a) => a.alive);
+    this.livingCache = { tick: this.tick, count: this.agents.length, list };
+    return list;
   }
+  private livingCache: { tick: number; count: number; list: Agent[] } | null = null;
+  /** When a gathering of this act at this place was last worth a line, and how big. */
+  private gatheringsNoted = new Map<string, number>();
 
   get selected(): Agent | null {
     return this.selectedId ? this.agentsById.get(this.selectedId) ?? null : null;

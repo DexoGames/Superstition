@@ -3,7 +3,7 @@ type: object
 cluster: world
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree (personal outcomes added; other line numbers not re-checked)
 entity: src/sim/types.ts
 ---
 
@@ -24,7 +24,8 @@ Something that happened, somewhere, with an intensity. The only channel by which
 ## Shape
 
 - `id`, `tick`, `kind: EventKind`, `pos`, `radius`, `magnitude` (0..1), `divine`, `subjectId?` (the Vesk it happened *to*, for `death` / `birth` / `illness`).
-- 18 kinds: `rain` `storm` `lightning` `sunbeam` `drought` `fog` `hail` `rainbow` `frost` `heat` `quake` `wind` `bounty` `blight` `fire` `death` `birth` `illness`.
+- 21 kinds: `rain` `storm` `lightning` `sunbeam` `drought` `fog` `hail` `rainbow` `frost` `heat` `quake` `wind` `bounty` `blight` `fire` `death` `birth` `illness`, plus three **personal** outcomes `catch` `empty` `injury` (`types.ts:42`).
+- Personal outcomes (`PERSONAL_EVENTS`, `types.ts:86`) always carry `subjectId`, are emitted by a hunting/fishing trip or a work mishap through the `outcome` [Effect](../runtime/effect.md), are never chronicled as something the sky did, strike no decoy (`sim.ts:520`), and only `injury` has physics — on the subject alone (`sim.ts:656`). See [game-and-fish](game-and-fish.md).
 - `EVENTS` (`types.ts:40`) holds the per-kind label, glyph, valence and salience.
 
 Citations: `src/sim/types.ts:21`, `:40`, `:61`; emitted at `src/sim/sim.ts:422`; physics at `src/sim/sim.ts:466`

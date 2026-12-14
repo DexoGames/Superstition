@@ -3,7 +3,7 @@ type: object
 cluster: agent
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree (hunt/fish added; other line numbers not re-checked)
 entity: src/sim/actions.ts
 ---
 
@@ -30,6 +30,8 @@ There used to be no such thing as "an action". There was an `ActionKind` union a
 - `Situation` (`actions.ts:40`) is gathered once per turn by `situationOf` (`actions.ts:759`) so no score has to go and look: dread, religion, `spare`, ripe fields, unfinished houses, a cold fire, an escape from closed ground.
 - `decide` (`actions.ts:817`) scores every action and returns the best plus the ranking.
 - `rite` and `wander` score 0 permanently: set from outside (`updateRites`) or reached as a fallback, never chosen.
+- `hunt` and `fish` (`actions.ts:738`, `:751`) are **trips**, not tasks: walk out, wait at the grounds for `PATIENCE`, then `resolveTrip` ends in a personal outcome. Both share `tripScore` (`actions.ts:810`) and `tripEffect` (`:842`), and only Vesk with a `knack` ever score them. See [game-and-fish](../world/game-and-fish.md).
+- `forage` eats `store.meat` before `store.grain` (meat spoils); `chop` and `build` roll a rare `mishap` injury on their beat (`actions.ts:561`, `:612`).
 
 Citations: `src/sim/actions.ts:62`, `src/sim/actions.ts:88`, `src/sim/actions.ts:186`, `src/sim/actions.ts:659`, `src/sim/actions.ts:696`, `src/sim/agent.ts:185`
 

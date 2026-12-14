@@ -1,6 +1,7 @@
 import { dist } from './rng';
 import { ACTIVITIES } from './activities';
 import { readPressure } from './reading';
+import { outcomeNoun } from './beliefs';
 import { EVENTS, type Agent, type Vec } from './types';
 import type { Simulation } from './sim';
 
@@ -91,10 +92,19 @@ export function pulse(sim: Simulation): Pulse[] {
   }
 
   // ---- somebody has done their part and is watching the sky
-  const waiting = living.filter((a) => a.expectations.length > 0);
+  // Only those waiting for something they *want*: a rite kept and its answer
+  // due. Somebody who has just broken a rule is not "waiting for nothing", they
+  // are dreading it, and that is drawn elsewhere.
+  const hoped = (a: Agent) =>
+    a.expectations.filter((e) => {
+      if (EVENTS[e.outcome].valence <= 0) return false;
+      const b = a.beliefs.find((x) => x.id === e.beliefId);
+      return !!b && b.mode === 'do';
+    });
+  const waiting = living.filter((a) => hoped(a).length > 0);
   if (waiting.length >= 2) {
-    const kinds = new Set(waiting.flatMap((a) => a.expectations.map((e) => e.outcome)));
-    const wanted = [...kinds].slice(0, 2).map((k) => EVENTS[k].label.toLowerCase()).join(' and ');
+    const kinds = new Set(waiting.flatMap((a) => hoped(a).map((e) => e.outcome)));
+    const wanted = [...kinds].slice(0, 2).map((k) => outcomeNoun(k)).join(' or ');
     out.push({
       id: 'waiting',
       kind: 'waiting',

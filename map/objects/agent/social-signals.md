@@ -3,7 +3,7 @@ type: object
 cluster: agent
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree
 entity: src/sim/types.ts
 ---
 
@@ -48,3 +48,9 @@ Citations: `src/sim/types.ts:220`, `:229`, `:237`; culled at `src/sim/sim.ts:258
 ## See
 
 - Source: `src/sim/types.ts:220`
+
+## Social-learning signals (2026-12)
+
+- `Link.kind` `scold` — watcher → breaker, rust-coloured, heat from conviction and stake. `copy` — model → imitator, faint green, when a practice is copied by watching or taught at home (`observe.ts`).
+- `Feeling` `scorn` — on both the scolder and the scolded for ~0.4 day; the scolder's `says` is a terse rebuke built from the rule's leaves ("Not twice in one day!", "Not at dusk!").
+- `Agent.learnedFrom[lineage]` — `{ from, how: saw | told | kin | scolded }`; `Agent.practices` — copied pre-trip acts. Both are output for the inspector; `practices` is also read back by `keepPractices`.

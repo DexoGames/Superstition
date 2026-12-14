@@ -264,7 +264,10 @@ export function decoyStruck(sim: Simulation, kind: EventKind, pos: Vec): void {
 
     let moved = 0;
     for (const agent of sim.living) {
-      const belief = agent.beliefs.find((b) => b.lineage === structure.lineage);
+      // The rule the figure was raised for: same idea, and about this outcome.
+      const belief =
+        agent.beliefs.find((b) => b.lineage === structure.lineage && b.outcome === kind) ??
+        agent.beliefs.find((b) => b.lineage === structure.lineage);
       if (!belief) continue;
       belief.confidence = clamp01(belief.confidence + 0.35 * (1 - belief.confidence));
       belief.hits += 1;
@@ -282,7 +285,31 @@ export function decoyStruck(sim: Simulation, kind: EventKind, pos: Vec): void {
 }
 
 /** The nearest thing this person would tend, if they are minded to tend anything. */
+/**
+ * The nearest site of theirs worth tending, remembered for a few ticks. Every
+ * Vesk asks every turn, it scans every structure, and the answer moves only as
+ * they walk or as something is raised.
+ */
+const SITE = new WeakMap<Agent, { tick: number; count: number; site: Structure | null }>();
+const SITE_REUSE = 8;
+
 export function buildSite(sim: Simulation, agent: Agent): Structure | null {
+  const cached = SITE.get(agent);
+  if (
+    cached &&
+    cached.count === sim.structures.length &&
+    sim.tick >= cached.tick &&
+    sim.tick - cached.tick < SITE_REUSE &&
+    (!cached.site || sim.structures.includes(cached.site))
+  ) {
+    return cached.site;
+  }
+  const site = findBuildSite(sim, agent);
+  SITE.set(agent, { tick: sim.tick, count: sim.structures.length, site });
+  return site;
+}
+
+function findBuildSite(sim: Simulation, agent: Agent): Structure | null {
   let best: Structure | null = null;
   let bestD = Infinity;
   for (const structure of sim.structures) {
@@ -314,12 +341,23 @@ export function tend(sim: Simulation, structure: Structure): void {
  * place ever gets tested at all.
  */
 export function isForbidden(sim: Simulation, pos: Vec, agent?: Agent): boolean {
+  const closed = closedGround(sim);
+  if (!closed.length) return false;
   if (agent && desperate(agent)) return false;
-  for (const structure of sim.structures) {
-    if (structure.kind !== 'forbidden') continue;
+  for (const structure of closed) {
     if (dist(pos, structure.pos) < siteRadius(structure)) return true;
   }
   return false;
+}
+
+/** The closed ground, gathered once a tick: asked for every step every Vesk takes. */
+const CLOSED = new WeakMap<Simulation, { tick: number; count: number; list: Structure[] }>();
+export function closedGround(sim: Simulation): Structure[] {
+  const cached = CLOSED.get(sim);
+  if (cached && cached.tick === sim.tick && cached.count === sim.structures.length) return cached.list;
+  const list = sim.structures.filter((s) => s.kind === 'forbidden');
+  CLOSED.set(sim, { tick: sim.tick, count: sim.structures.length, list });
+  return list;
 }
 
 /**
@@ -328,9 +366,9 @@ export function isForbidden(sim: Simulation, pos: Vec, agent?: Agent): boolean {
  * themselves inside one they leave.
  */
 export function forbiddenEscape(sim: Simulation, agent: Agent): Vec | null {
-  if (desperate(agent)) return null;
-  for (const structure of sim.structures) {
-    if (structure.kind !== 'forbidden') continue;
+  const closed = closedGround(sim);
+  if (!closed.length || desperate(agent)) return null;
+  for (const structure of closed) {
     const r = siteRadius(structure);
     const d = dist(agent.pos, structure.pos);
     if (d >= r) continue;

@@ -1,3 +1,6 @@
+import type { Daypart, MoonPhase } from './time';
+export type { Daypart, MoonPhase } from './time';
+
 export interface Vec { x: number; y: number }
 
 export type Terrain = 'water' | 'sand' | 'grass' | 'forest' | 'rock';
@@ -16,12 +19,27 @@ export interface Tile {
    * they mean anything.
    */
   brack: number;
+  /**
+   * Game on land, fish in the shallows. 0..1, taken down by hunting and fishing
+   * and grown back over days - so ground hunted twice in one day is genuinely
+   * thinner the second time, and a superstition about it has something true to
+   * stand on. See hunting.ts.
+   */
+  game: number;
+  fish: number;
 }
 
 export type EventKind =
   | 'rain' | 'storm' | 'lightning' | 'sunbeam' | 'drought' | 'fog'
   | 'hail' | 'rainbow' | 'frost' | 'heat' | 'quake' | 'wind'
-  | 'bounty' | 'blight' | 'fire' | 'death' | 'birth' | 'illness';
+  | 'bounty' | 'blight' | 'fire' | 'death' | 'birth' | 'illness'
+  /**
+   * Personal outcomes. Emitted with `subjectId` set to the one it happened to:
+   * a hunt or a fishing trip that came good, one that came home empty, somebody
+   * hurt at their work. These are the uncertain, important results of a Vesk's
+   * own effort - the raw material Malinowski found all magic grows from.
+   */
+  | 'catch' | 'empty' | 'injury';
 
 export interface EventDef {
   label: string;
@@ -56,7 +74,16 @@ export const EVENTS: Record<EventKind, EventDef> = {
   death:     { label: 'Death',     phrase: 'one of us died',             valence: -0.95, ambiguity: 0.60, colour: '#8b6a8b' },
   birth:     { label: 'Birth',     phrase: 'a child was born',           valence:  0.85, ambiguity: 0.55, colour: '#f0c0c8' },
   illness:   { label: 'Illness',   phrase: 'the sickness took hold',     valence: -0.70, ambiguity: 0.72, colour: '#93a06a' },
+  catch:     { label: 'A catch',   phrase: 'the hunt came good',         valence:  0.60, ambiguity: 0.45, colour: '#c9a46a' },
+  empty:     { label: 'Nothing',   phrase: 'they came home with nothing', valence: -0.35, ambiguity: 0.55, colour: '#7f7a70' },
+  injury:    { label: 'An injury', phrase: 'they were hurt at the work', valence: -0.75, ambiguity: 0.60, colour: '#b0533f' },
 };
+
+/**
+ * The outcomes that happen *to somebody* rather than over a place. Always
+ * emitted with `subjectId`; never chronicled as something the sky did.
+ */
+export const PERSONAL_EVENTS: ReadonlySet<EventKind> = new Set<EventKind>(['catch', 'empty', 'injury']);
 
 export interface WorldEvent {
   id: string;
@@ -76,7 +103,8 @@ export type ActivityId =
   | 'eat' | 'drink' | 'rest' | 'firewood' | 'wash' | 'lick'
   | 'talk' | 'chant' | 'dance' | 'hum' | 'silence'
   | 'kneel' | 'stack' | 'offer' | 'bury' | 'ochre' | 'spin' | 'whistle'
-  | 'clap' | 'breakstick' | 'touchtree' | 'facesun' | 'backward' | 'ash';
+  | 'clap' | 'breakstick' | 'touchtree' | 'facesun' | 'backward' | 'ash'
+  | 'hunt' | 'fish';
 
 export interface ActivityDef {
   label: string;
@@ -98,7 +126,7 @@ export interface ActivityDef {
  * chopping wood, but they have never chopped wood *at night*.
  */
 export type FacetId =
-  | 'alone' | 'in_group' | 'at_night' | 'at_dawn' | 'in_rain' | 'in_cold' | 'in_heat'
+  | 'alone' | 'in_group' | 'in_rain' | 'in_cold' | 'in_heat'
   | 'near_home' | 'near_water' | 'in_woods' | 'high_up' | 'near_crops'
   | 'near_holy' | 'near_closed' | 'hungry';
 
@@ -121,6 +149,19 @@ export type Term =
   | { t: 'facet'; facet: FacetId }
   | { t: 'place'; region: number }
   | { t: 'person'; agentId: string }
+  /** During a part of the day: "at dusk". */
+  | { t: 'time'; part: Daypart }
+  /**
+   * The nth or later separate bout of an act in one day, n being 2 or 3:
+   * "hunting more than once in a day". A bout is a trip, not a stroke of the axe.
+   */
+  | { t: 'count'; activity: ActivityId; n: number }
+  /** The first thing done that day: "hunting first thing". */
+  | { t: 'first'; activity: ActivityId }
+  /** A habitual act not done that day: "going without the morning hum". */
+  | { t: 'skip'; activity: ActivityId }
+  /** Under a phase of the moon: "under the dark moon". */
+  | { t: 'moon'; phase: MoonPhase }
   /** All true of one occasion: chopping wood, at night, in the north woods. */
   | { t: 'all'; terms: Term[] }
   /** All true somewhere in memory, in any order: chanting, and painting the face. */
@@ -141,6 +182,100 @@ export interface ActionRecord {
   pos: Vec;
   /** Deliberate acts as opposed to idle fidgeting. */
   deliberate: boolean;
+  /**
+   * Which separate bout of this activity today this record belongs to, 1-based.
+   * Work records a beat every few dozen ticks; "hunting twice in a day" means two
+   * trips, so beats of one continuous stretch share a bout. Optional only so
+   * hand-built records in tests stay terse; recordAction always sets it.
+   */
+  bout?: number;
+  daypart?: Daypart;
+  /** The day as a Vesk counts it (see `dayOf`). */
+  day?: number;
+  moon?: MoonPhase;
+  /** Part of the first bout of anything (other than sleep) that day. */
+  firstToday?: boolean;
+  /** The activity of the previous distinct bout, for order. */
+  prev?: ActivityId | null;
+}
+
+/** One separate stretch of an activity, as remembered at the end of a day. */
+export interface Bout {
+  activity: ActivityId;
+  /** 1-based count of this activity's bouts that day. */
+  n: number;
+  tick: number;
+  daypart: Daypart;
+  region: number;
+  deliberate: boolean;
+}
+
+/**
+ * What a Vesk remembers of one day. The occasion log forgets after a fifth of a
+ * day; this is what lets "I hunted twice this morning, and the storm came this
+ * evening" still be put together at dusk.
+ */
+export interface DayMemory {
+  day: number;
+  bouts: Bout[];
+  /** Bouts of each activity so far today. */
+  counts: Partial<Record<ActivityId, number>>;
+  /** The first bout of the day that was not sleep, if any yet. */
+  first: ActivityId | null;
+  /** Last tick each activity was recorded, for telling a new bout from a continuing one. */
+  lastTick: Partial<Record<ActivityId, number>>;
+  /** The activity of the last deliberate record, and when. */
+  lastDeliberate: ActivityId | null;
+  lastDeliberateTick: number;
+  /** Beliefs about a habit already put to the test today (once a day is enough). */
+  tested?: string[];
+}
+
+/**
+ * One occasion that convinced somebody: the actual thing they lived through,
+ * kept so it can be told, inspected, and used to refine the rite later.
+ */
+export interface Evidence {
+  tick: number;
+  day: number;
+  outcome: EventKind;
+  /** Keys of every atomic cue present on the occasion (see `termKey`). */
+  cues: string[];
+  /** How it would be told, in the third person, from the episode itself. */
+  text: string;
+  /** The bout the belief's subject points at, when it names an act. */
+  act: ActivityId | null;
+  /** Which bout of that act it was, that day. */
+  bout: number;
+  /** The daypart of the act, and of the outcome. */
+  part: Daypart;
+  outcomePart: Daypart;
+  region: number;
+  /** True when it happened to them, rather than over them. */
+  personal: boolean;
+  /** The day's recent bouts at the time, for telling which act it points at. */
+  recent?: Bout[];
+  /**
+   * Whose occasion it was, when it was not the holder's own - somebody watched
+   * coming home laden, or watched snapping a stick before the lightning. The
+   * telling names them, not the watcher.
+   */
+  who?: string;
+  /** Set when this occasion is somebody else's story, heard rather than seen. */
+  toldBy?: string;
+}
+
+/** A copied pre-task sequence. See `Agent.practices`. */
+export interface Practice {
+  /** The work it is done before. */
+  before: ActivityId;
+  acts: ActivityId[];
+  /** Who it was copied from, and when. */
+  from: string;
+  tick: number;
+  /** Trips it has been kept before that came good, and that came home empty in a row. */
+  kept: number;
+  dry: number;
 }
 
 export interface Belief {
@@ -179,6 +314,16 @@ export interface Belief {
   missRate: number;
   /** Set when a prophet's sermon authored this belief rather than experience. */
   revealed?: boolean;
+  /**
+   * The occasions that convinced them, most recent last, at most five. Empty for
+   * a belief that was told or taught rather than lived; a retelling keeps the
+   * teller's, which is what they were told.
+   */
+  evidence?: Evidence[];
+  /** How many times a failure has been explained by making the rite more exact. */
+  refined?: number;
+  /** Set when this belief came from somebody else rather than from experience. */
+  heard?: boolean;
 }
 
 /**
@@ -204,12 +349,46 @@ export interface Hunch {
   subject: Term;
   outcome: EventKind;
   mode: 'do' | 'avoid' | 'prevent';
-  /** Accumulated evidence, decaying. Crossing the threshold makes it a belief. */
+  /**
+   * Cell A of the contingency table: accumulated, decaying weight of occasions
+   * when the cue was present and the outcome followed.
+   */
   weight: number;
-  /** How many separate occasions have fed it. */
+  /** How many separate hit occasions have fed it. */
   noticed: number;
+  /**
+   * Cell B: the cue was present and the outcome did not follow. Counted only
+   * once a hunch is heavy enough to be watched for, and weighted down by how
+   * little people notice misses for things they already half-believe.
+   */
+  misses: number;
+  /** Cell C: the outcome came without the cue. Discounted the same way. */
+  stray: number;
   firstTick: number;
   lastTick: number;
+  /** The hit occasions, most recent last, at most five. */
+  episodes: Evidence[];
+  /**
+   * When the suspicion was first planted by somebody's telling: whose idea it
+   * was, and its lineage. If the hearer's own luck later bears it out, the
+   * conviction is that idea, spread - not a new one - and remembers who said it.
+   */
+  lineage?: string;
+  from?: string;
+  /**
+   * Everybody who has told them this, by id, distinct. Hearsay is a suspicion,
+   * not a conviction; the same claim from several people they trust is what
+   * makes it feel true without their ever having seen it (illusory truth).
+   */
+  told?: string[];
+}
+
+/** A half-suspicion being watched: the cue just happened; will the outcome follow? */
+export interface Watch {
+  key: string;
+  outcome: EventKind;
+  mode: 'do' | 'avoid' | 'prevent';
+  until: number;
 }
 
 export interface Expectation {
@@ -254,7 +433,8 @@ export type ActionKind =
   | 'forage' | 'drink' | 'rest' | 'wander' | 'socialise'
   | 'pilgrimage' | 'rite' | 'flee' | 'proselytise'
   | 'chop' | 'haul' | 'build' | 'tend' | 'harvest' | 'firewood' | 'idle'
-  | 'seek_brack' | 'stray';
+  | 'seek_brack' | 'stray'
+  | 'hunt' | 'fish';
 
 /**
  * The continuous input space of an encounter.
@@ -344,7 +524,13 @@ export interface Exchange {
   heat: number;
 }
 
-export type Feeling = 'fear' | 'epiphany' | 'doubt' | 'anger';
+/**
+ * 'balk'   - set off to do something, remembered it is forbidden, turned back
+ * 'watch'  - eyes on the sky after a rite, or after doing the forbidden thing
+ * 'unease' - a rite they always keep has not been kept today
+ * 'scorn'  - saw somebody else break a rule they hold (stream D)
+ */
+export type Feeling = 'fear' | 'epiphany' | 'doubt' | 'anger' | 'balk' | 'watch' | 'unease' | 'scorn';
 
 /** Short-lived visual markers. The simulation owns them; the canvas just draws them. */
 export interface Mote {
@@ -361,7 +547,7 @@ export interface Link {
   to: Vec;
   born: number;
   colour: string;
-  kind: 'convert' | 'news' | 'quarrel';
+  kind: 'convert' | 'news' | 'quarrel' | 'scold' | 'copy';
   /** 0..1 how loud the exchange was. Drawn as weight, not as a different kind of line. */
   heat: number;
 }
@@ -410,6 +596,18 @@ export interface Agent {
   beliefs: Belief[];
   /** Things half-noticed, not yet believed. See Hunch. */
   hunches: Hunch[];
+  /** Hunches whose cue just occurred, waiting to see whether the outcome follows. */
+  watching: Watch[];
+  /** Today, and yesterday, as remembered bout by bout. */
+  today: DayMemory;
+  yesterday: DayMemory | null;
+  /**
+   * How habitual each act is: a slow average of "did this on a given day", taken
+   * at each day's end. At 0.6 or above, not doing it is itself a cue.
+   */
+  routine: Partial<Record<ActivityId, number>>;
+  /** The usual time of day (0..1) of each act's first bout, for knowing when it is overdue. */
+  routineHour: Partial<Record<ActivityId, number>>;
   /**
    * A specific thing they are frightened of right now, after something bad
    * happened close to them. While this is set they behave differently - they
@@ -452,14 +650,68 @@ export interface Agent {
      * through just as many nights: he has never done the two together.
      */
     pairs: Partial<Record<string, number>>;
+    /**
+     * Lifetime counts of every other atomic cue, keyed by `termKey`: dayparts and
+     * moon phases per record, `count`/`first` per bout, `skip` per day, and
+     * outcomes seen (`o:<kind>`) for habituation. The universal novelty source
+     * for every leaf that has no tally of its own above.
+     */
+    cues: Partial<Record<string, number>>;
   };
   /** What they are carrying home. */
   wood: number;
+  /**
+   * A hunting or fishing trip in progress, and the last one that ended. A trip
+   * is a *bout*: walk out, wait at the grounds, and then it comes good or it
+   * does not. See hunting.ts. Optional so older fixtures need not carry it.
+   */
+  trip?: {
+    kind: 'hunt' | 'fish' | null;
+    /** When they reached the grounds and started waiting, or null if still walking. */
+    arrived: number | null;
+    /** How long this one will take once they are there. */
+    patience: number;
+    /** When the last trip of either kind ended. */
+    last: number;
+    /**
+     * Whether the last trip came good. An empty trip is a reason to go straight
+     * back out; a good one is a reason to sit by the fire. This is the whole of
+     * why anybody ever hunts twice in a day.
+     */
+    caught: boolean;
+  };
   /** The house they sleep in, if they have got one built. */
   homeId: string | null;
   says: { text: string; until: number } | null;
   /** A short-lived state of mind, drawn as a mark above them. */
   feel: { kind: Feeling; until: number } | null;
+  /**
+   * A rite being kept before a piece of work, or first thing on waking: the acts
+   * are performed one per beat where they stand, and then `then` proceeds. See
+   * conduct.ts. Optional so older fixtures need not carry it.
+   */
+  rite?: {
+    beliefId: string;
+    acts: ActivityId[];
+    step: number;
+    then: ActionKind;
+    until: number;
+    /** Kept where they stand (first thing on waking, a late habit, after a violation) rather than at the task site. */
+    here?: boolean;
+    /** When the last act of it was performed, so the acts come one to a beat. */
+    at?: number;
+    /** Why it is being kept, for the inspector: before work, first thing, owed, or to undo a violation. */
+    why?: 'task' | 'first' | 'owed' | 'undo' | 'devotion';
+  } | null;
+  /** The last time they set off to do something and turned back, for the inspector and renderer. */
+  balked?: { activity: ActivityId; tick: number; rule?: string } | null;
+  /**
+   * Waiting out a part of the day or a phase of the moon they will not do
+   * something in: they keep near home, and go when it has passed.
+   */
+  waiting?: { activity: ActivityId; reason: 'hour' | 'moon'; since: number } | null;
+  /** Standing still until this tick: the pause of a balk, or the freeze after doing the forbidden thing. */
+  stillUntil?: number;
   testimony: { text: string; tick: number } | null;
   /**
    * Something just happened that they cannot keep to themselves. While this is
@@ -467,6 +719,50 @@ export interface Agent {
    */
   news: { beliefId: string; told: string[]; until: number } | null;
   lastConverse: number;
+  /**
+   * Where each belief they hold came from, by lineage, when it came from
+   * somebody else: watched (`saw`), told (`told`), taught at home (`kin`), or
+   * corrected in public (`scolded`). Absent for a belief they lived their way
+   * into. Read by the inspector; nothing in the simulation decides on it.
+   */
+  learnedFrom?: Record<
+    string,
+    {
+      from: string;
+      how: 'saw' | 'told' | 'kin' | 'scolded';
+      /**
+       * Set on a `told` belief that the hearer did not take on trust: it sat as
+       * a suspicion until their own luck bore it out. Theirs, primed by talk.
+       */
+      borne?: boolean;
+    }
+  >;
+  /**
+   * How far they believe each other person, by id, 0..1. Directed: Ava trusting
+   * Bel says nothing about Bel trusting Ava. Absent means the default for that
+   * pair (`trustIn` in observe.ts): high inside a household or family, low for
+   * strangers. Moved by warm or hostile meetings, and above all by track
+   * record - a warning that came true in *my* life makes me believe the next one.
+   */
+  trust?: Record<string, number>;
+  /** How well they know each other person, by id, 0..1. Grows with meeting. */
+  familiar?: Record<string, number>;
+  /**
+   * How shaken their picture of the world is, 0..1. Raised by prediction error
+   * that they could not explain away - a protective rite kept and the feared
+   * thing came anyway - and eased over days. While it is high they look harder
+   * for new explanations, listen more readily, and reach for ritual. The deeply
+   * committed are not shaken this way; they dig in instead (see
+   * `disconfirmBelief`).
+   */
+  uncertainty?: number;
+  /**
+   * Things they do before setting out, copied from somebody they watched come
+   * home laden - not because they believe anything about them, but because that
+   * is what the successful do (over-imitation). Kept up, a practice becomes a
+   * routine; a routine skipped becomes a suspect. See observe.ts.
+   */
+  practices?: Practice[];
   parentIds: string[];
   /** How much other people's beliefs are about this person. */
   veneration: number;

@@ -22,13 +22,16 @@ Every noun in the tree, one line each. `verified` cards cite `path:line`; `stub`
 | the Vesk (species constants) | [vesk](agent/vesk.md) | `src/sim/species.ts` | verified |
 | `Link` / `GroupAct` / `Mote` | [social-signals](agent/social-signals.md) | `src/sim/types.ts:350`–`:243` | verified |
 | `ActionDef` / `ACTIONS` | [action](agent/action.md) | `src/sim/actions.ts:221`, `:186` | verified |
+| conduct (`Agent.rite` / `balked` / `waiting`) | [conduct](agent/conduct.md) | `src/sim/conduct.ts` | verified |
 | `Field` / `Exchange` | [encounter-field](agent/encounter-field.md) | `src/sim/types.ts:324`, `:293` | verified |
+| trust / uncertainty (`Agent.trust`, `familiar`, `uncertainty`) | [trust](agent/trust.md) | `src/sim/trust.ts` | verified |
 
 ## world/ — ground, sky, and what is built on it
 
 | Noun | Card | Owned by | Status |
 |---|---|---|---|
 | `World` / `Tile` | [world-and-tile](world/world-and-tile.md) | `src/sim/world.ts:4`, `types.ts:5` | verified |
+| `Tile.game` / `Tile.fish` / `Agent.trip` — hunting and fishing | [game-and-fish](world/game-and-fish.md) | `src/sim/hunting.ts` | verified |
 | `WeatherState` / `WeatherCell` | [weather](world/weather.md) | `src/sim/types.ts:640`, `:460` | verified |
 | `WorldEvent` / `EventKind` | [world-event](world/world-event.md) | `src/sim/types.ts:21`, `:61` | verified |
 | `Structure` | [structure](world/structure.md) | `src/sim/types.ts:556` | verified |

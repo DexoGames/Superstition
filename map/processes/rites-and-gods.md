@@ -32,7 +32,7 @@ Takes the beliefs currently held across the village. Founds faiths where a linea
 3. `updateFaiths`, every `FAITH_INTERVAL = 40` ticks — `:247`:
    - `syncretise` merges gods that have converged, recording the loser in `absorbed` — `:249`.
    - Found a religion where a lineage has `congregationSize` holders — `:298`.
-   - Schism where doctrine has diverged past the entrenchment-adjusted threshold — `:400`, `:471`.
+   - Schism where doctrine has diverged past the entrenchment-adjusted threshold — `:400`, `:471`. The faction that walks out shares either one firm rival belief, or one copied pre-trip practice (`Agent.practices`, matched by `before` + acts, kept at least once) that the prophet does not keep. The second road was added in round 2: once hearsay became a suspicion, dissenters rarely shared a rival belief within 40 days, but they did share how the best hunter sets out. The chronicle names the practice ("It was over kneeling, offering… before going after game. X never did.").
    - Update `entrenchment` — `:428`, `:430`.
 4. `updateRites`, every tick — `:533`. Schedule on `RITE_INTERVAL = 520`, assemble, perform, apply the group bonus, raise or tend a cairn.
 

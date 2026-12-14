@@ -1,5 +1,7 @@
 import { clamp01, dist } from './rng';
-import { dreadOf, type Dread } from './beliefs';
+import { dayView, dreadOf, type Dread } from './beliefs';
+import { shape, type Restraint } from './conduct';
+import type { DayView } from './terms';
 import { isNight, regionAt, timeOfDay } from './context';
 import {
   CARRY_MAX,
@@ -14,8 +16,9 @@ import {
   warmthAt,
 } from './economy';
 import { buildSite, forbiddenEscape } from './structures';
+import { PATIENCE, fishingSpots, huntingGrounds, knack, mishap, resolveTrip } from './hunting';
 import { SPENT } from './species';
-import { days, perDay } from './time';
+import { dayOf, daypartOf, days, moonPhase, perDay, type Daypart, type MoonPhase } from './time';
 import type { Effect } from './effects';
 import type { ActionKind, ActivityId, Agent, Religion, Structure, Vec } from './types';
 import type { Simulation } from './sim';
@@ -38,12 +41,19 @@ import type { Simulation } from './sim';
  */
 
 export interface Situation {
+  /** Per-turn scratch for conduct.ts: the beliefs that bear on choosing. */
+  lens?: unknown;
   sim: Simulation;
   agent: Agent;
   tick: number;
   /** 0..1 through the day. */
   hour: number;
   night: boolean;
+  /** The part of the day and the moon, as a rule about an hour or a moon reads them. */
+  part: Daypart;
+  moon: MoonPhase;
+  /** The day so far: bouts of each act, what came first, what habit is overdue. */
+  view: DayView;
   dread: Dread;
   religion: Religion | undefined;
   /**
@@ -274,7 +284,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     beat: days(0.1),
     score: (s) =>
       urgency(s.agent.needs.food, 0.26) * 40 +
-      (1 - s.agent.needs.food) ** 2 * (s.sim.store.grain > 0.5 ? 3.4 : 2.2),
+      (1 - s.agent.needs.food) ** 2 * (stored(s) > 0.5 ? 3.4 : 2.2),
     target: (s) => {
       /**
        * The granary is worth walking to - unless walking to it means walking
@@ -291,7 +301,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
           [s.sim.world.findFood(s.agent.pos, 18), s.sim.world.findFood(s.agent.pos, 34)],
           1 - s.agent.needs.food,
         );
-      if (s.sim.store.grain <= 0.5) return wild();
+      if (stored(s) <= 0.5) return wild();
       return acceptable(s, s.sim.village, 1 - s.agent.needs.food)
         ? { ...s.sim.village }
         : wild() ?? { ...s.sim.village };
@@ -299,7 +309,16 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     effect: (s, arrived) => {
       if (!arrived) return NO_EFFECT;
       // Eat from the village store first - that is what the fields are for. Wild
-      // food is the fallback, and a sign the farming has failed.
+      // food is the fallback, and a sign the farming has failed. Meat goes first:
+      // it will not keep, and it fills you faster.
+      if (s.sim.store.meat > 0.05) {
+        return [
+          { t: 'store', what: 'meat', d: perDay(-6) },
+          { t: 'need', who: s.agent.id, need: 'food', d: perDay(22) },
+          ...onBeat(s, 'eat'),
+          ...sated(s.agent, 'food'),
+        ];
+      }
       if (s.sim.store.grain > 0.05) {
         return [
           { t: 'store', what: 'grain', d: perDay(-6) },
@@ -338,7 +357,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
       // But hunger gets you out of bed: the pull of sleep fades as the belly
       // empties.
       const rested = clamp01((Math.min(n.food, n.water) - 0.3) / 0.3);
-      const nightPull = s.night ? (s.dread.facets.has('at_night') ? 3.2 : 1.6) * rested : 0;
+      const nightPull = s.night ? (s.dread.parts.has('night') ? 3.2 : 1.6) * rested : 0;
       return (
         urgency(n.warmth, 0.3) * 40 +
         (1 - n.warmth) ** 2 * 2.2 +
@@ -522,7 +541,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     commit: days(1.5),
     beat: days(0.08),
     score: (s) => {
-      if (s.night || s.agent.wood >= CARRY_MAX || s.dread.activities.has('chop')) return 0;
+      if (s.night || s.agent.wood >= CARRY_MAX) return 0;
       // Wood is what keeps the fires in and the houses going up, so scarcity of
       // it has to actually pull people into the woods.
       //
@@ -548,6 +567,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
         { t: 'tile', pos: { ...s.agent.pos }, field: 'timber', d: perDay(-4) },
         { t: 'stat', who: s.agent.id, stat: 'wood', d: perDay(10) },
         ...onBeat(s, 'chop'),
+        ...(onBeat(s, 'chop').length ? mishap(s.sim, s.agent, 0.0035, 'cutting wood') : NO_EFFECT),
         ...(s.agent.wood + perDay(10) >= CARRY_MAX ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
       ];
     },
@@ -581,7 +601,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     commit: days(1.5),
     beat: days(0.09),
     score: (s) => {
-      if (s.night || !s.unfinished.length || s.dread.activities.has('build')) return 0;
+      if (s.night || !s.unfinished.length) return 0;
       // Raising a roof matters more when people are sleeping without one.
       return s.spare * (s.agent.homeId ? 0.8 : 1.15);
     },
@@ -598,6 +618,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
         { t: 'store', what: 'wood', d: -spend },
         { t: 'site', id: site.id, stock: spend, sizeTo: Math.min(1, stock / HOUSE_WOOD) },
         ...onBeat(s, 'build'),
+        ...(onBeat(s, 'build').length ? mishap(s.sim, s.agent, 0.0015, 'raising a house') : NO_EFFECT),
       ];
       if (stock >= HOUSE_WOOD) {
         out.push({ t: 'note', kind: 'life', text: `The house at ${s.sim.placeName(site.pos)} is finished.` });
@@ -615,7 +636,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     commit: days(1.5),
     beat: days(0.1),
     score: (s) => {
-      if (s.night || !s.hasFields || s.dread.activities.has('tend')) return 0;
+      if (s.night || !s.hasFields) return 0;
       return s.spare * (1 + during(s.hour, 0.45, 0.68, 0.3)) * 0.45;
     },
     target: (s) => nearest(fields(s.sim), s.agent.pos)?.pos ?? { ...s.sim.village },
@@ -642,7 +663,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     commit: days(1.5),
     beat: days(0.12),
     score: (s) => {
-      if (s.night || !s.ripe.length || s.dread.activities.has('harvest')) return 0;
+      if (s.night || !s.ripe.length) return 0;
       /**
        * Bringing the crop in is *not* discretionary work, and treating it as
        * such was a deadlock: `spare` collapses to zero the moment anybody is
@@ -693,7 +714,7 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
     commit: days(1.5),
     beat: days(0.1),
     score: (s) => {
-      if (!s.coldFire || s.sim.store.wood <= 0.2 || s.dread.activities.has('firewood')) return 0;
+      if (!s.coldFire || s.sim.store.wood <= 0.2) return 0;
       // Keeping the fire in survives a bit of hunger: a village without a fire in
       // winter has a worse problem than an empty stomach. Somebody freezing next
       // to a dead fire goes and puts wood on it.
@@ -713,6 +734,39 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
         ...(fire.stock + spend >= FIRE_WOOD ? ([{ t: 'stop', who: s.agent.id }] as Effect[]) : NO_EFFECT),
       ];
     },
+  },
+
+  // ------------------------------------------------------- the uncertain work
+
+  /**
+   * Out after game. A trip, not a task: walk to the grounds, wait, and then it
+   * comes good or it does not. Most of the village never goes; the ones with a
+   * knack for it go often, and go again the same day when the first trip came
+   * home empty and there is nothing else to eat. See hunting.ts.
+   */
+  hunt: {
+    kind: 'hunt',
+    label: 'out after game',
+    vigour: perDay(0.2),
+    haste: 1.1,
+    commit: days(1.2),
+    beat: days(0.06),
+    score: (s) => tripScore(s, 'hunt'),
+    target: (s) => goodTarget(s, huntingGrounds(s.sim, s.agent.pos), 0.5) ?? s.sim.world.randomLand(s.sim.rng),
+    effect: (s, arrived) => tripEffect(s, arrived, 'hunt'),
+  },
+
+  /** Fishing from a shore. Slower, safer, and just as much in the lap of luck. */
+  fish: {
+    kind: 'fish',
+    label: 'fishing',
+    vigour: perDay(0.1),
+    haste: 1,
+    commit: days(1.2),
+    beat: days(0.07),
+    score: (s) => tripScore(s, 'fish'),
+    target: (s) => goodTarget(s, fishingSpots(s.sim, s.agent.pos), 0.5) ?? s.sim.world.nearestShore(s.agent.pos),
+    effect: (s, arrived) => tripEffect(s, arrived, 'fish'),
   },
 
   // --------------------------------------------------- set from outside, not chosen
@@ -746,6 +800,83 @@ export const ACTIONS: { readonly [K in ActionKind]: ActionDef<K> } = {
 
 export const ACTION_KINDS = Object.keys(ACTIONS) as ActionKind[];
 
+/** Food in the communal store, of any kind. */
+function stored(s: Situation): number {
+  return s.sim.store.grain + s.sim.store.meat;
+}
+
+/**
+ * How much a Vesk wants to go out after game or fish right now.
+ *
+ * Three parts. Want: an empty meat store pulls hunters out, a full one leaves
+ * them home. Spare: like any work it needs a fed, rested body - except that
+ * hunger is also a *reason* to go, so a hungry hunter goes anyway, harder when
+ * the granary is empty too. And having just come back: a second trip the same
+ * day happens, but it takes a reason - the first came home empty and there is
+ * still nothing in the store - which is how hunting twice in a day comes about
+ * on its own rather than being scheduled.
+ */
+function tripScore(s: Situation, kind: 'hunt' | 'fish'): number {
+  if (s.night) return 0;
+  const k = knack(s.agent, kind);
+  if (k <= 0) return 0;
+  const meat = s.sim.store.meat;
+  // Meat is a supplement to the granary, not a replacement for it: a full
+  // granary takes most of the urgency out of a hunt.
+  const granary = s.sim.store.grain < 6 ? 1.3 : s.sim.store.grain < 25 ? 1 : 0.8;
+  const want = (meat < 1.5 ? 1 : meat < 4 ? 0.55 : meat < 8 ? 0.25 : 0.08) * granary;
+  const hungry = 1 - s.agent.needs.food;
+  const lean = s.sim.store.grain < 3 ? 1.6 : 0.55;
+  // Back from a good trip, they rest on it. Back empty-handed, there is no
+  // reason to wait - except that it is a long walk and the light will not last.
+  const trip = s.agent.trip;
+  const since = s.tick - (trip?.last ?? -Infinity);
+  const rested = trip && !trip.caught ? 0.6 : clamp01(since / days(0.35));
+  const vigour = s.agent.needs.vigour < SPENT ? 0 : 1;
+  // Somebody with any knack for it at all actually likes going: the ones who
+  // hunt are hunters, not villagers who occasionally wander into the woods.
+  const pref = (0.7 + k * 0.7) * (kind === 'fish' ? 0.9 : 1);
+  /**
+   * Home empty-handed, today, with the light still good and not much put by:
+   * go back out. Nobody plans to hunt twice in a day - it is what an empty
+   * morning does to somebody who needs the meat - which is exactly why the
+   * second trip is the one that gets remembered when something goes wrong.
+   */
+  const emptyToday =
+    trip &&
+    !trip.caught &&
+    (s.agent.today.counts[kind] ?? 0) >= 1 &&
+    dayOf(trip.last) === dayOf(s.tick) &&
+    s.hour < 0.62;
+  const again = emptyToday ? (0.35 + hungry * 0.9) * clamp01(1 - meat / 5) * (0.5 + k * 0.5) : 0;
+  return (
+    vigour *
+    pref *
+    ((0.3 + s.spare * 0.7) * 1.05 * want * (0.3 + rested * 0.7) + hungry * hungry * 1.3 * lean + again)
+  );
+}
+
+/**
+ * One tick of a trip. Walking out is just walking; on arrival the wait begins,
+ * the act is performed on its beat so the trip leaves a record in memory like
+ * any other work, and when patience runs out it resolves.
+ */
+function tripEffect(s: Situation, arrived: boolean, kind: 'hunt' | 'fish'): Effect[] {
+  if (!arrived) return NO_EFFECT;
+  const trip = s.agent.trip;
+  // A trip left half-done - they were called away - does not resume where it
+  // stopped. Waiting starts again from now.
+  if (!trip || trip.kind !== kind || trip.arrived === null || trip.arrived < s.agent.actionSince) {
+    const [lo, hi] = PATIENCE[kind];
+    return [
+      { t: 'trip', who: s.agent.id, kind, patience: s.sim.rng.int(hi - lo) + lo },
+      { t: 'do', who: s.agent.id, activity: kind, deliberate: true },
+    ];
+  }
+  if (s.tick - trip.arrived >= trip.patience) return resolveTrip(s.sim, s.agent, kind);
+  return onBeat(s, kind);
+}
+
 /**
  * A rough shape to the day, which only shows through when nothing is urgent.
  * A gentle thumb on the scale rather than a timetable - a hungry Vesk still eats
@@ -756,16 +887,24 @@ function during(hour: number, from: number, to: number, weight: number): number 
 }
 
 /** Everything the scores read, gathered once so no score has to go and look. */
-export function situationOf(sim: Simulation, agent: Agent): Situation {
-  const n = agent.needs;
-  // Work needs a body that is fed, warm and rested.
-  const spare =
-    clamp01((Math.min(n.food, n.water, n.warmth) - 0.35) / 0.3) *
-    (n.vigour < SPENT ? 0 : clamp01((n.vigour - SPENT) / 0.25));
+interface VillageState {
+  tick: number;
+  ripe: Structure[];
+  unfinished: Structure[];
+  hasFields: boolean;
+  coldFire: boolean;
+}
+const VILLAGE = new WeakMap<Simulation, VillageState>();
 
-  // One pass over the structures rather than five. Each score used to go and
-  // look for itself, which at eighteen scores per Vesk per tick was the single
-  // most expensive thing in the turn.
+/**
+ * One pass over the structures per tick, shared by every Vesk. Each score used
+ * to go and look for itself, then each Vesk did the pass for itself; it is the
+ * same village for all of them, and a field harvested earlier in the tick is
+ * re-checked by the harvest itself, so nothing needs it fresher than this.
+ */
+function villageState(sim: Simulation): VillageState {
+  const cached = VILLAGE.get(sim);
+  if (cached && cached.tick === sim.tick) return cached;
   const ripe: Structure[] = [];
   const unfinished: Structure[] = [];
   let hasFields = false;
@@ -780,6 +919,19 @@ export function situationOf(sim: Simulation, agent: Agent): Situation {
       coldFire = true;
     }
   }
+  const state = { tick: sim.tick, ripe, unfinished, hasFields, coldFire };
+  VILLAGE.set(sim, state);
+  return state;
+}
+
+export function situationOf(sim: Simulation, agent: Agent): Situation {
+  const n = agent.needs;
+  // Work needs a body that is fed, warm and rested.
+  const spare =
+    clamp01((Math.min(n.food, n.water, n.warmth) - 0.35) / 0.3) *
+    (n.vigour < SPENT ? 0 : clamp01((n.vigour - SPENT) / 0.25));
+
+  const { ripe, unfinished, hasFields, coldFire } = villageState(sim);
 
   return {
     sim,
@@ -787,6 +939,9 @@ export function situationOf(sim: Simulation, agent: Agent): Situation {
     tick: sim.tick,
     hour: timeOfDay(sim.tick),
     night: isNight(sim.tick),
+    part: daypartOf(sim.tick),
+    moon: moonPhase(sim.tick),
+    view: dayView(agent, sim.tick),
     dread: dreadOf(agent),
     religion: agent.religionId ? sim.religions.get(agent.religionId) : undefined,
     spare,
@@ -805,6 +960,10 @@ export interface Decision {
   score: number;
   /** Everything that was in the running, best first. Kept for the inspector. */
   ranked: { kind: ActionKind; score: number }[];
+  /** What a rule they hold took away, and what it would have scored. See conduct.ts. */
+  restrained: Restraint[];
+  /** True when something they believe changed what came out on top. */
+  swayed: boolean;
 }
 
 /**
@@ -816,11 +975,41 @@ export interface Decision {
  */
 export function decide(s: Situation): Decision {
   const ranked: { kind: ActionKind; score: number }[] = [];
+  const restrained: Restraint[] = [];
+  // What would have won had they believed nothing, so belief's hand in the
+  // choice can be seen rather than assumed.
+  let plain: ActionKind = 'idle';
+  let plainScore = 0;
   for (const kind of ACTION_KINDS) {
-    const score = ACTIONS[kind].score(s);
+    const raw = ACTIONS[kind].score(s);
+    if (raw <= 0) continue;
+    if (raw > plainScore) {
+      plainScore = raw;
+      plain = kind;
+    }
+    // Belief bends the score: a rule takes an act away, a rite about work makes
+    // it more wanted in the circumstances it names.
+    const score = shape(s, kind, raw, restrained);
     if (score > 0) ranked.push({ kind, score });
   }
-  ranked.sort((a, b) => b.score - a.score);
+  // A dozen entries, every Vesk, every turn: an insertion sort with no closure
+  // is measurably cheaper than Array.sort here.
+  for (let i = 1; i < ranked.length; i++) {
+    const item = ranked[i];
+    let j = i - 1;
+    while (j >= 0 && ranked[j].score < item.score) {
+      ranked[j + 1] = ranked[j];
+      j--;
+    }
+    ranked[j + 1] = item;
+  }
   const best = ranked[0] ?? { kind: 'idle' as ActionKind, score: 0.18 };
-  return { kind: best.kind, score: best.score, ranked: ranked.slice(0, 6) };
+  if (ranked.length > 6) ranked.length = 6;
+  return {
+    kind: best.kind,
+    score: best.score,
+    ranked,
+    restrained,
+    swayed: plainScore > 0 && best.kind !== plain,
+  };
 }

@@ -1,14 +1,15 @@
 import { clamp, clamp01, dist, nextId, type Rng } from './rng';
 import { personName } from './names';
 import { ACTIVITIES, IDLE_ACTIVITIES } from './activities';
-import { dreadOf, recordAction, type Dread } from './beliefs';
+import { dreadOf, freshDay, recordAction, type Dread } from './beliefs';
 import { activitiesIn } from './terms';
 import { isForbidden } from './structures';
 import { facetsFor, isNight, regionAt } from './context';
 import { ACTIONS, PREEMPT, SWITCH_MARGIN, decide, situationOf, type Situation } from './actions';
 import { applyEffects, type Effect } from './effects';
+import { afterPerform, conductEffect, daily, defying, holding, keptRite, onStart, refuse, rooted } from './conduct';
 import { BRACK_BREAKING, BRACK_LOW, DRAIN, VIGOUR_RECOVERY } from './species';
-import { days, perDay } from './time';
+import { daypartOf, days, perDay } from './time';
 import type { ActionKind, ActivityId, Agent, Vec } from './types';
 import type { Simulation } from './sim';
 import type { World } from './world';
@@ -34,9 +35,29 @@ const TILES_PER_DAY = 26;
 /** Mood and collective pressure both ease; these are what is left after a day. */
 const DECAY_MOOD = Math.pow(0.67, 1 / days(1));
 const DECAY_PRESSURE = Math.pow(0.37, 1 / days(1));
+/** Uncertainty halves in about two days. */
+const DECAY_UNCERTAINTY = Math.pow(0.5, 1 / days(2));
 const SPEED = perDay(TILES_PER_DAY);
 /** How often a Vesk with nothing else to do fidgets. */
 const GESTURE_CHANCE = perDay(10);
+
+/**
+ * The founders are grown Vesk, not newborns: they have whistled and fished and
+ * cut wood all their lives before the first day of the world. Without some of
+ * that behind them everything they did on day one was novel to them, and two
+ * coincidences on the first morning were enough to convince a third of the
+ * village of something. Their own fidgets are the most familiar thing there is;
+ * the common work is familiar; the rest they have hardly done. A child born in
+ * the world starts at nothing, as it should.
+ */
+function livedBefore(rng: Rng, habits: readonly ActivityId[]): Partial<Record<ActivityId, number>> {
+  const lived: Partial<Record<ActivityId, number>> = {};
+  for (const h of habits) lived[h] = 10 + rng.int(16);
+  for (const [id, def] of Object.entries(ACTIVITIES) as [ActivityId, (typeof ACTIVITIES)[ActivityId]][]) {
+    if (def.work && lived[id] === undefined) lived[id] = 4 + rng.int(10);
+  }
+  return lived;
+}
 
 export function makeAgent(rng: Rng, world: World, pos: Vec, parents?: Agent[]): Agent {
   const inherit = (pick: (a: Agent) => number, spread: number) =>
@@ -91,13 +112,26 @@ export function makeAgent(rng: Rng, world: World, pos: Vec, parents?: Agent[]): 
     log: [],
     beliefs: [],
     hunches: [],
+    watching: [],
+    // Day -1, so the first thing they do rolls them into the real one.
+    today: freshDay(-1),
+    yesterday: null,
+    routine: {},
+    routineHour: {},
     dread: null,
     expectations: [],
     deityIds: [],
     religionId: null,
     devotion: 0,
     habits,
-    experience: { activities: {}, facets: {}, regions: [], harm: [], pairs: {} },
+    experience: {
+      activities: parents ? {} : livedBefore(rng, habits),
+      facets: {},
+      regions: [],
+      harm: [],
+      pairs: {},
+      cues: {},
+    },
     wood: 0,
     homeId: null,
     says: null,
@@ -160,6 +194,11 @@ export function updateAgent(sim: Simulation, agent: Agent): void {
       Math.max(0, temp - 0.65) * perDay(0.6),
   );
   agent.mood = clamp(agent.mood * DECAY_MOOD, -1, 1);
+  // A shaken picture of the world settles over a few days.
+  if (agent.uncertainty) {
+    agent.uncertainty *= DECAY_UNCERTAINTY;
+    if (agent.uncertainty < 0.01) agent.uncertainty = 0;
+  }
   // The weight of other people bearing down, easing off when they stop.
   //
   // Slow on purpose. This is an accumulator of standing hostility, not a flash:
@@ -202,9 +241,15 @@ export function updateAgent(sim: Simulation, agent: Agent): void {
   const situation = situationOf(sim, agent);
   const effects: Effect[] = [];
 
+  // What they believe gets the first word: a rite owed first thing, a habit
+  // gone unkept. Then the ordinary choice, which belief also bends.
+  daily(sim, agent, situation);
   choose(sim, agent, situation, effects);
-  move(sim, agent);
-  effects.push(...ACTIONS[agent.action].effect(situation, agent.target === null));
+  if (!rooted(sim, agent)) move(sim, agent);
+  const arrived = agent.target === null;
+  // A tick spent keeping a rite, standing at a refusal, or waiting out an hour
+  // is not a tick of the action's own work.
+  effects.push(...(conductEffect(sim, agent, arrived) ?? ACTIONS[agent.action].effect(situation, arrived)));
 
   applyEffects(sim, effects);
 
@@ -220,9 +265,51 @@ export function updateAgent(sim: Simulation, agent: Agent): void {
  * the water. What breaks a commitment is a score high enough to break one, which
  * is the whole of what used to be three separate interrupts.
  */
+/**
+ * How often somebody settled into what they are doing looks up to weigh it
+ * again. Re-weighing every option every tick was a third of the turn, and a
+ * Vesk halfway through a job does not reconsider their life between axe
+ * strokes. Anything that matters still gets through within a few ticks - the
+ * turns are staggered so a village never all reconsiders on the same one - and
+ * the uncommitted, the idle, and anybody whose body is starting to shout
+ * decide every tick as before.
+ */
+const RECONSIDER = 3;
+
+function settled(sim: Simulation, agent: Agent): boolean {
+  if (sim.tick >= agent.commitUntil) return false;
+  if (agent.action === 'idle' || agent.action === 'wander') return false;
+  if (agent.rite || agent.waiting || agent.news) return false;
+  const n = agent.needs;
+  if (Math.min(n.food, n.water, n.warmth, n.brack) < 0.3 || n.safety < 0.5) return false;
+  if ((sim.tick + staggerOf(agent)) % RECONSIDER === 0) return false;
+  // Standing on ground they think is closed is never settled: getting off it is
+  // a decision, and it cannot wait for their turn to come round.
+  return !isForbidden(sim, agent.pos, agent);
+}
+
+const STAGGER = new WeakMap<Agent, number>();
+function staggerOf(agent: Agent): number {
+  let v = STAGGER.get(agent);
+  if (v === undefined) {
+    v = 0;
+    for (let i = 0; i < agent.id.length; i++) v = (v * 31 + agent.id.charCodeAt(i)) >>> 0;
+    v %= RECONSIDER;
+    STAGGER.set(agent, v);
+  }
+  return v;
+}
+
 function choose(sim: Simulation, agent: Agent, s: Situation, out: Effect[]): void {
+  if (settled(sim, agent)) return;
   const decision = decide(s);
   out.push({ t: 'weighed', who: agent.id, ranked: decision.ranked });
+
+  // Held by something they believe - mid-refusal, mid-rite, waiting out an hour.
+  if (holding(sim, agent, decision)) return;
+  // A rule took away what they were about to do, or were already on their way
+  // to do. Shown, not skipped: they stop and turn back.
+  if (refuse(sim, agent, s, decision)) return;
 
   if (decision.kind === agent.action) {
     // Still what they want. Renew the commitment without throwing away where
@@ -249,6 +336,8 @@ function choose(sim: Simulation, agent: Agent, s: Situation, out: Effect[]): voi
   }
 
   setAction(sim, agent, decision.kind, s);
+  // A rite they keep before this work, or a habit they owe before it, goes first.
+  onStart(sim, agent, decision.kind, s, decision.swayed);
 }
 
 export function setAction(sim: Simulation, agent: Agent, kind: ActionKind, s?: Situation): void {
@@ -362,6 +451,8 @@ export function perform(
   agent.activity = activity;
   recordAction(sim.beliefContext(), agent, activity, facets, region, near, deliberate, joiners.length);
   sim.spawnMote(agent, activity);
+  // Was that something their own rule forbids? See conduct.ts.
+  afterPerform(sim, agent, activity);
 
   const ctx = sim.beliefContext();
   for (const joiner of joiners) {
@@ -377,6 +468,8 @@ export function perform(
       joiners.length,
     );
     sim.spawnMote(joiner, activity);
+    // Swept into something they hold should not be done.
+    afterPerform(sim, joiner, activity);
   }
   if (joiners.length) sim.spawnGroupAct(agent, joiners, activity);
   applyEffects(sim, effects);
@@ -416,7 +509,16 @@ function gesture(sim: Simulation, agent: Agent): void {
    * happened to do most, which is nothing at all interesting.
    */
   const frightened = agent.dread !== null;
-  if (!sim.rng.chance(frightened ? GESTURE_CHANCE * 4 : GESTURE_CHANCE)) return;
+  // Waiting at the grounds for something that may not come: the open-sea
+  // fisherman, not the lagoon one. Uncertainty is restless, and the hands find
+  // something to do - which is why rites cluster around chancy work.
+  const waitingOnLuck =
+    (agent.action === 'hunt' || agent.action === 'fish') && agent.trip?.arrived != null && agent.target === null;
+  // And somebody whose explanations have just failed them reaches for ritual -
+  // the sense of control it gives is the point (Lang et al. 2015).
+  const shaken = 1 + (agent.uncertainty ?? 0) * 2;
+  const rate = GESTURE_CHANCE * (frightened ? 4 : 1) * (waitingOnLuck ? 2.5 : 1) * shaken;
+  if (!sim.rng.chance(rate)) return;
 
   const taboo = dreadOf(agent);
   // Rites worth keeping up: things they believe bring good, and things they
@@ -427,16 +529,24 @@ function gesture(sim: Simulation, agent: Agent): void {
 
   if (rites.length && sim.rng.chance(0.25 + agent.devotion * 0.5)) {
     const belief = sim.rng.weighted(rites, (b) => b.confidence * (b.mode === 'prevent' ? 1.5 : 1))!;
-    const wanted = activitiesIn(belief.subject).filter((a) => !taboo.activities.has(a));
+    // Work is not something you do as a rite in passing; the gestures are.
+    const wanted = activitiesIn(belief.subject).filter(
+      (a) => !taboo.activities.has(a) && !ACTIVITIES[a].work && !overLimit(sim, agent, taboo, a),
+    );
     if (wanted.length) {
-      // A compound rite is performed a piece at a time; the whole thing counts
-      // once every part has been done inside the window of memory.
+      // At a loose end they keep the whole rite, in order, where they stand
+      // (conduct.ts). Busy, they keep a piece of it in passing - a compound rite
+      // counts once every part has been done inside the window of memory - and
+      // glance up afterwards either way.
+      const loose = agent.action === 'idle' || agent.action === 'wander' || agent.action === 'socialise';
+      if (loose && !agent.rite && keptRite(sim, agent, belief)) return;
       perform(sim, agent, sim.rng.pick(wanted), false);
+      if (!loose || agent.rite) keptRite(sim, agent, belief);
       return;
     }
   }
 
-  const options = agent.habits.filter((h) => !taboo.activities.has(h));
+  const options = agent.habits.filter((h) => !taboo.activities.has(h) && !overLimit(sim, agent, taboo, h));
   if (!options.length) return;
   if (!frightened) {
     perform(sim, agent, sim.rng.pick(options), false);
@@ -448,6 +558,13 @@ function gesture(sim: Simulation, agent: Agent): void {
     (h) => 1 / (1 + (agent.experience.activities[h] ?? 0) * 0.5),
   );
   perform(sim, agent, chosen ?? sim.rng.pick(options), false);
+}
+
+/** A gesture they would not make again today, or not at this hour. */
+function overLimit(sim: Simulation, agent: Agent, taboo: Dread, act: ActivityId): boolean {
+  const limit = taboo.limits.get(act);
+  if (limit !== undefined && (agent.today.counts[act] ?? 0) >= limit) return true;
+  return taboo.timed.get(act)?.has(daypartOf(sim.tick)) ?? false;
 }
 
 /**
@@ -471,7 +588,8 @@ function transgress(sim: Simulation, agent: Agent): void {
   if (!sim.rng.chance(perDay(0.28) * Math.max(0.05, nerve))) return;
 
   const activity = sim.rng.pick(forbidden);
-  perform(sim, agent, activity, true);
+  // On purpose, in the open, to make a point: not an accident to be undone.
+  defying(() => perform(sim, agent, activity, true));
   agent.says = { text: `I ${ACTIVITIES[activity].label}. Nothing happened.`, until: sim.tick + days(1) };
   sim.note(
     'belief',

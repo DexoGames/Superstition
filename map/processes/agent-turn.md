@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree
 consumes: [../objects/agent/action.md, ../objects/agent/needs-and-traits.md, ../objects/agent/vesk.md, ../objects/world/structure.md]
 produces: [../objects/belief/action-record.md, ../objects/belief/experience.md, ../objects/runtime/effect.md]
 ---
@@ -30,6 +30,10 @@ Takes one living agent. Bodily upkeep, then score every action and take the best
 **Faith is weighed against need, and the outcome is not hardcoded.** `acceptable` / `goodTarget` (`actions.ts:145`, `:116`) put `dreadOf` on one side and need on the other. A mild worry loses to thirst; a deep conviction does not.
 
 **Avoidance is physical.** `move` (`agent.ts:270`) adds a repulsion away from anyone this Vesk holds a grudge above 0.6 against. A feud partitions the village on the ground rather than filtering a listener list, which is why two theologies can stop meeting.
+
+**Belief bends the turn, visibly.** Before choosing, `daily` keeps first-thing and overdue rites. `decide` passes every score through `shape`, so rules take acts away and rites about work make them more wanted. `holding` and `refuse` turn a taken-away act into a balk or a wait instead of silence. After `setAction`, `onStart` puts a pre-task rite ahead of the work. While a rite or refusal is under way, `conductEffect` stands in for the action's own effect. See [conduct](../objects/agent/conduct.md).
+
+**Settled agents do not re-decide every tick.** `choose` returns early when `settled` holds: still committed, doing real work (not idle/wander), no rite, wait or news, needs ≥0.3 and safety ≥0.5, and not this agent's staggered turn (`RECONSIDER = 3`, offset hashed from the id). Several per-tick caches sit under the turn for speed and must stay pure: `villageState` (`actions.ts`), `closedGround` and the per-agent `buildSite` (`structures.ts`), the `overdue` and `dreadOf` caches (`beliefs.ts`, the latter keyed by a signature of avoid beliefs, not the array, because `prune` reassigns it), and `sim.living`. `step()` sets `ctx.tick` first thing, so day memory never sees a stale clock.
 
 **`perform()` is the single funnel** (`agent.ts:279`). Every act — work, rite, idle gesture — passes through it, and it is the only place activity, facets, region and `near` are recorded together. It also calls `drawnIn` (`interaction.ts:466`) and writes a record for everyone who falls in.
 

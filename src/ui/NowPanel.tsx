@@ -1,9 +1,15 @@
-import { pulse, type Pulse } from '../sim/pulse';
 import { ACTIONS } from '../sim/actions';
+import { livePulse, type ShownPulse } from './shown';
+import { Meter } from './AgentInspector';
 import type { Simulation } from '../sim/sim';
 import type { Vec } from '../sim/types';
 
-const MARK: Record<Pulse['kind'], string> = {
+const MARK: Record<ShownPulse['kind'], string> = {
+  balk: '✕',
+  rite: '◌',
+  scold: '‼',
+  copy: '⋯',
+  unease: '≀',
   gathering: '◈',
   crowd: '≠',
   waiting: '☍',
@@ -34,15 +40,15 @@ export function NowPanel({
   onLook: (pos: Vec) => void;
   onSelect: (id: string) => void;
 }) {
-  const items = pulse(sim);
+  const items = livePulse(sim);
   const busy = countActions(sim);
 
   return (
-    <div className="panel now">
+    <div className="now">
       {items.length === 0 ? (
-        <p className="empty">
-          Nothing much. They are getting on with the day: fetching water, cutting wood, putting
-          things on the fire, and fidgeting. This is the state superstition is made out of.
+        <p className="faint">
+          Nothing much. Water fetched, wood cut, things put on the fire: the stuff superstition is
+          made from.
         </p>
       ) : (
         <div className="pulse">
@@ -54,7 +60,6 @@ export function NowPanel({
                 if (item.who.length) onSelect(item.who[0]);
                 else if (item.pos) onLook(item.pos);
               }}
-              title={item.pos ? 'Look at this' : undefined}
             >
               <i className="mark" style={{ opacity: 0.4 + item.weight * 0.6 }}>
                 {MARK[item.kind]}
@@ -65,18 +70,12 @@ export function NowPanel({
         </div>
       )}
 
-      <h4>What the village is doing</h4>
-      <p className="note">
-        Every Vesk picks one of these every turn by scoring all of them and taking the best. Open
-        anybody in <em>Soul</em> to see the actual numbers they used.
-      </p>
+      <h4>Doing</h4>
       <div className="doing">
         {busy.map(([kind, n]) => (
           <div key={kind}>
             <span>{ACTIONS[kind].label}</span>
-            <div className="bar">
-              <i style={{ width: `${(n / Math.max(1, sim.living.length)) * 100}%` }} />
-            </div>
+            <Meter value={n / Math.max(1, sim.living.length)} />
             <b>{n}</b>
           </div>
         ))}

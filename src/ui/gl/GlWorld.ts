@@ -2,10 +2,12 @@ import { ACTIONS } from '../../sim/actions';
 import { dist } from '../../sim/rng';
 import { siteRadius } from '../../sim/structures';
 import { isFinished } from '../../sim/economy';
-import { pulse } from '../../sim/pulse';
-import { EVENTS, type Agent, type Vec } from '../../sim/types';
+import { gameStirring } from '../../sim/hunting';
+import { moonAt } from '../../sim/time';
+import { EVENTS, type ActivityId, type Agent, type Vec } from '../../sim/types';
 import { WORLD_H, WORLD_W } from '../../sim/world';
-import { poseFor } from '../Figure';
+import { drawVesk, painterSink } from '../vesk';
+import { livePulse } from '../shown';
 import type { Simulation } from '../../sim/sim';
 import { Painter, rgba, type Renderer } from './Renderer';
 
@@ -42,7 +44,17 @@ function grainAt(x: number, y: number): number {
  */
 export function paintGround(renderer: Renderer, sim: Simulation, light: number): void {
   const { world } = sim;
-  const ambient = 0.32 + light * 0.68;
+  /**
+   * The moon lights the ground, a little. A full-moon night is visibly paler and
+   * bluer than a dark-moon night, which is what lets a calendar superstition be
+   * about something anybody watching can see.
+   */
+  const fullness = 1 - Math.abs(moonAt(sim.tick) - 0.5) * 2;
+  const moonlight = (1 - light) * fullness * 0.1;
+  const ambient = 0.32 + light * 0.68 + moonlight;
+  // Low sun: the edges of the day run warm, so dawn and dusk read as their own
+  // parts of the day rather than as a dimmer switch.
+  const low = light > 0.04 && light < 0.62 ? Math.sin(((light - 0.04) / 0.58) * Math.PI) * 0.1 : 0;
   const cold = sim.weather.temp < -0.2 ? Math.min(0.16, -sim.weather.temp * 0.16) : 0;
   const hot = sim.weather.temp > 0.35 ? Math.min(0.13, (sim.weather.temp - 0.35) * 0.2) : 0;
 
@@ -78,6 +90,10 @@ export function paintGround(renderer: Renderer, sim: Simulation, light: number):
       gr = gr * (1 - hot) + 140 * hot;
       b = b * (1 - hot) + 70 * hot;
 
+      r = r * (1 + low * 1.2);
+      gr = gr * (1 + low * 0.35);
+      b = b * (1 - low * 0.6) + moonlight * 120;
+
       renderer.setTint(i, (r / 255) * ambient, (gr / 255) * ambient, (b / 255) * ambient);
     }
   }
@@ -89,7 +105,7 @@ export function paintWorld(
   painter: Painter,
   glow: Painter,
   sim: Simulation,
-  cam: { zoom: number; follow: string | null },
+  cam: { zoom: number; follow: string | null; px?: number },
 ): void {
   const { world } = sim;
   const light = sim.daylight;
@@ -110,17 +126,17 @@ export function paintWorld(
     }
   }
 
+  paintWildlife(painter, sim);
   paintTerritory(painter, sim);
   paintStructures(painter, sim);
   for (const event of sim.activeEvents) paintEvent(painter, sim, event);
-  paintProcessions(painter, sim);
-  paintGroups(painter, sim);
+  paintGatherings(painter, sim);
   paintLinks(painter, sim);
   paintPressure(painter, sim);
 
   for (const agent of sim.agents) {
     if (!agent.alive) continue;
-    paintFigure(painter, sim, agent);
+    paintFigure(painter, sim, agent, cam.px ?? 30);
   }
 
   paintWeather(painter, sim);
@@ -131,8 +147,8 @@ export function paintWorld(
       let radius = 0;
       let strength = 0;
       if (structure.kind === 'fire' && structure.stock > 0) {
-        radius = 5 * Math.min(1, 0.5 + structure.stock / 3);
-        strength = 0.5;
+        radius = 3.6 * Math.min(1, 0.5 + structure.stock / 3);
+        strength = 0.42;
       } else if (structure.kind === 'house' && isFinished(structure)) {
         radius = 2.4;
         strength = 0.2;
@@ -151,7 +167,7 @@ export function paintWorld(
       const followed = sim.agentsById.get(cam.follow);
       if (followed?.alive) {
         for (let ring = 3; ring >= 1; ring--) {
-          glow.disc(followed.pos.x, followed.pos.y, 3.2 * (ring / 3), [1, 0.93, 0.78, 0.05], 14);
+          glow.disc(followed.pos.x, followed.pos.y, 2.2 * (ring / 3), [1, 0.93, 0.78, 0.05], 14);
         }
       }
     }
@@ -173,17 +189,19 @@ function paintTerritory(painter: Painter, sim: Simulation): void {
       { x: 0, y: 0 },
     );
     const spread = members.reduce((acc, m) => acc + dist(m.pos, centre), 0) / members.length + 3;
-    const strength = 0.03 + (members.length / Math.max(6, sim.living.length)) * 0.1;
+    // A faint wash, never a stain: it should tint the ground, not hide the
+    // people standing on it.
+    const strength = 0.012 + (members.length / Math.max(6, sim.living.length)) * 0.035;
     const c = rgba(religion.colour, strength);
-    for (const focus of [centre, religion.holySite]) {
-      painter.disc(focus.x, focus.y, spread * (focus === centre ? 1.1 : 0.6), c, 18);
-    }
+    painter.disc(centre.x, centre.y, spread, c, 22);
+    painter.disc(religion.holySite.x, religion.holySite.y, Math.min(3, spread * 0.4), c, 18);
   }
 }
 
 // --------------------------------------------------------------- structures
 
 function paintStructures(painter: Painter, sim: Simulation): void {
+  const ringed: Vec[] = [];
   for (const structure of sim.structures) {
     const religion = structure.religionId ? sim.religions.get(structure.religionId) : null;
     const { x: cx, y: cy } = structure.pos;
@@ -250,7 +268,11 @@ function paintStructures(painter: Painter, sim: Simulation): void {
           structure.kind === 'ward' ? '#b4574a'
           : structure.kind === 'decoy' ? '#c9b98f'
           : religion?.colour ?? '#8a8578';
-        painter.ring(cx, cy, 1.7, 0.06, rgba(colour, 0.26), 20);
+        // Belief-built places cluster; one boundary ring for a cluster is enough.
+        if (!ringed.some((p) => dist(p, structure.pos) < 2.6)) {
+          ringed.push(structure.pos);
+          painter.ring(cx, cy, 1.7, 0.05, rgba(colour, 0.16), 22);
+        }
 
         if (structure.kind === 'cairn') {
           const stones = Math.max(2, Math.round(structure.size * 2));
@@ -320,38 +342,46 @@ function paintEvent(painter: Painter, sim: Simulation, event: Simulation['active
 
 // ------------------------------------------------------------- what is going on
 
-function paintProcessions(painter: Painter, sim: Simulation): void {
-  const groups: { at: Vec; walkers: Agent[] }[] = [];
+/**
+ * Gatherings and processions, at most one ring per place, and only while the
+ * thing is actually happening. Everything here is faint on purpose: the Vesk
+ * doing it are the picture, the ring only says they are doing it together.
+ */
+function paintGatherings(painter: Painter, sim: Simulation): void {
+  const drawn: Vec[] = [];
+  const taken = (p: Vec) => drawn.some((q) => dist(q, p) < 4);
+
+  // Group acts: still going if two or more are at it, here, now.
+  const recent = [...sim.groupActs].sort((a, b) => b.born - a.born);
+  for (const group of recent) {
+    if (taken(group.centre)) continue;
+    let doing = 0;
+    for (const a of sim.living) {
+      if (a.activity === group.activity && dist(a.pos, group.centre) < 3.2) doing++;
+    }
+    if (doing < 2) continue;
+    drawn.push(group.centre);
+    painter.ring(group.centre.x, group.centre.y, 1.4, 0.045, [0.85, 0.64, 0.25, 0.22], 26);
+  }
+
+  // Processions: three or more walking to the same place.
+  const walks: { at: Vec; walkers: Agent[] }[] = [];
   for (const agent of sim.living) {
     if (!agent.target) continue;
-    const found = groups.find((g) => dist(g.at, agent.target!) < 3);
+    const found = walks.find((g) => dist(g.at, agent.target!) < 3);
     if (found) found.walkers.push(agent);
-    else groups.push({ at: { ...agent.target }, walkers: [agent] });
+    else walks.push({ at: { ...agent.target }, walkers: [agent] });
   }
-  for (const group of groups) {
-    if (group.walkers.length < 3) continue;
-    const alpha = Math.min(0.4, 0.1 + group.walkers.length * 0.035);
-    const colour = sim.religions.get(group.walkers[0].religionId ?? '')?.colour ?? '#c9b98f';
-    const c = rgba(colour, alpha);
-    for (const walker of group.walkers) {
-      painter.line(walker.pos.x, walker.pos.y, group.at.x, group.at.y, 0.05, c);
+  for (const walk of walks) {
+    if (walk.walkers.length < 3) continue;
+    const colour = sim.religions.get(walk.walkers[0].religionId ?? '')?.colour ?? '#c9b98f';
+    const line = rgba(colour, 0.12);
+    for (const walker of walk.walkers) {
+      painter.line(walker.pos.x, walker.pos.y, walk.at.x, walk.at.y, 0.04, line);
     }
-    const breath = 0.6 + Math.sin(sim.tick * 0.06) * 0.4;
-    painter.ring(group.at.x, group.at.y, 0.9 + breath * 0.5, 0.08, rgba(colour, alpha * 1.4), 22);
-  }
-}
-
-function paintGroups(painter: Painter, sim: Simulation): void {
-  for (const group of sim.groupActs) {
-    const age = (sim.tick - group.born) / 86;
-    if (age > 1) continue;
-    const alpha = (1 - age) * 0.75;
-    painter.ring(group.centre.x, group.centre.y, 1.2 + age * 1.6, 0.07,
-      [0.85, 0.64, 0.25, alpha * 0.7], 22);
-    for (const member of group.members) {
-      painter.line(group.centre.x, group.centre.y, member.x, member.y, 0.05,
-        [0.85, 0.64, 0.25, alpha * 0.4]);
-    }
+    if (taken(walk.at)) continue;
+    drawn.push(walk.at);
+    painter.ring(walk.at.x, walk.at.y, 1.1, 0.045, rgba(colour, 0.24), 24);
   }
 }
 
@@ -359,6 +389,49 @@ function paintLinks(painter: Painter, sim: Simulation): void {
   for (const link of sim.links) {
     const age = (sim.tick - link.born) / 72;
     if (age > 1) continue;
+    const dx = link.to.x - link.from.x;
+    const dy = link.to.y - link.from.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+
+    if (link.kind === 'scold') {
+      // Short and hard: a thrust most of the way across with a head on it, and
+      // gone quickly. Being told off is not a conversation.
+      if (age > 0.6) continue;
+      const fade = 1 - age / 0.6;
+      const reach = Math.min(len * 0.78, len - 0.35);
+      const tx = link.from.x + ux * reach;
+      const ty = link.from.y + uy * reach;
+      const c: [number, number, number, number] = [0.84, 0.34, 0.27, 0.9 * fade];
+      painter.line(link.from.x, link.from.y, tx, ty, 0.11 + link.heat * 0.06, c);
+      const back = 0.32;
+      const wide = 0.18;
+      painter.tri(
+        tx + ux * 0.18, ty + uy * 0.18,
+        tx - ux * back + -uy * wide, ty - uy * back + ux * wide,
+        tx - ux * back + uy * wide, ty - uy * back - ux * wide,
+        c,
+      );
+      continue;
+    }
+
+    if (link.kind === 'copy') {
+      // Faint and broken, model to imitator: nothing was said, one of them was
+      // watching the other.
+      const c = rgba('#d8c99a', (1 - age) * 0.42);
+      const dash = 0.28;
+      for (let d = 0.2; d < len - 0.2; d += dash * 2) {
+        const e = Math.min(len - 0.2, d + dash);
+        painter.line(
+          link.from.x + ux * d, link.from.y + uy * d,
+          link.from.x + ux * e, link.from.y + uy * e,
+          0.045, c,
+        );
+      }
+      continue;
+    }
+
     painter.line(
       link.from.x, link.from.y, link.to.x, link.to.y,
       0.05 + link.heat * 0.14,
@@ -387,16 +460,16 @@ function paintPressure(painter: Painter, sim: Simulation): void {
       );
     }
     const r = (3.4 - p * 2.2) * (1 + Math.sin(sim.tick * 0.08) * 0.04);
-    painter.ring(agent.pos.x, agent.pos.y, r, 0.05 + p * 0.09,
-      [0.78, 0.31, 0.26, 0.16 + p * 0.5], 26);
+    painter.ring(agent.pos.x, agent.pos.y, r, 0.04 + p * 0.05,
+      [0.78, 0.31, 0.26, 0.1 + p * 0.3], 26);
   }
 }
 
 function paintAttention(painter: Painter, sim: Simulation): void {
-  const top = pulse(sim)[0];
+  const top = livePulse(sim)[0];
   if (!top?.pos || top.weight < 0.6) return;
   const t = (sim.tick % 216) / 216;
-  painter.ring(top.pos.x, top.pos.y, 1.5 + t * 4, 0.07, [0.85, 0.64, 0.25, (1 - t) * 0.45], 26);
+  painter.ring(top.pos.x, top.pos.y, 1.5 + t * 3, 0.05, [0.85, 0.64, 0.25, (1 - t) * 0.28], 26);
 }
 
 // ------------------------------------------------------------------ weather
@@ -412,6 +485,47 @@ function paintWeather(painter: Painter, sim: Simulation): void {
   }
 }
 
+// ----------------------------------------------------------------- wildlife
+
+/**
+ * Game and fish, barely there.
+ *
+ * Not a herd to count - a hint of where the living is, so a hunter walking out
+ * is visibly walking *towards* something, and ground hunted bare visibly goes
+ * quiet. Game is drawn as a few small bodies that show more at dawn and dusk,
+ * when it is actually moving; fish as rings breaking the surface of the
+ * shallows. Both are hashed per tile, so they stay put rather than flickering,
+ * and both thin out exactly as the stock does.
+ */
+function paintWildlife(painter: Painter, sim: Simulation): void {
+  const { world } = sim;
+  const stirring = gameStirring(sim.tick);
+  const seen = Math.min(1, sim.daylight * 1.4) * (stirring - 0.45);
+  const body = rgba('#6e5a3e', 0.55 * Math.max(0, seen));
+  const ripple = rgba('#d4e4ec', 0.22);
+  for (let y = 0; y < WORLD_H; y++) {
+    for (let x = 0; x < WORLD_W; x++) {
+      const tile = world.tiles[world.idx(x, y)];
+      const g = grainAt(x * 9.7 + 3.3, y * 4.1 + 1.7);
+      if (tile.terrain === 'water') {
+        if (tile.fish < 0.3 || g > tile.fish * 0.05) continue;
+        // Each ring has its own beat, so the shallows shimmer rather than pulse.
+        const beat = ((sim.tick * 0.012 + g * 37) % 1 + 1) % 1;
+        if (beat > 0.6) continue;
+        painter.ring(x + 0.5, y + 0.5, 0.08 + beat * 0.35, 0.03, [ripple[0], ripple[1], ripple[2], ripple[3] * (1 - beat / 0.6)], 10);
+        continue;
+      }
+      if (seen <= 0 || tile.game < 0.35 || g > tile.game * 0.035) continue;
+      // A little drift through the day, so they are grazing, not planted.
+      const wander = grainAt(x * 2.3, y * 6.1) * Math.PI * 2 + sim.tick * 0.0015;
+      const cx = x + 0.5 + Math.cos(wander) * 0.3;
+      const cy = y + 0.5 + Math.sin(wander) * 0.2;
+      painter.disc(cx, cy, 0.09, body, 6);
+      painter.disc(cx + 0.1 * Math.sign(Math.cos(wander) || 1), cy - 0.05, 0.05, body, 5);
+    }
+  }
+}
+
 // ------------------------------------------------------------------ figures
 
 /**
@@ -421,113 +535,69 @@ function paintWeather(painter: Painter, sim: Simulation): void {
  * by `poseFor` and walked by `stride`. Ported rather than rewritten, because the
  * pose table is the part worth keeping.
  */
-function paintFigure(painter: Painter, sim: Simulation, agent: Agent): void {
+function paintFigure(painter: Painter, sim: Simulation, agent: Agent, px: number): void {
   const religion = agent.religionId ? sim.religions.get(agent.religionId) : null;
-  const skin = moodColour(agent.mood, agent.health);
-  const walking = agent.target !== null;
-  const base = poseFor(agent.activity, 0);
-  const phase = ((sim.tick * base.rate) % 1 + 1) % 1;
-  const pose = poseFor(agent.activity, phase);
-  const gait = ((agent.stride / 0.62) % 1 + 1) % 1;
-  const swingL = Math.sin(gait * Math.PI * 2);
-
-  const h = 0.62;
-  const lw = 0.075;
-  const flip = Math.cos(agent.facing) < 0 ? -1 : 1;
-  const ox = agent.pos.x;
-  const oy = agent.pos.y + h * 0.42;
-  const at = (x: number, y: number): [number, number] => [ox + x * flip, oy + y];
-
-  if (pose.prone) {
-    const [ax, ay] = at(-h * 0.32, 0);
-    const [bx, by] = at(h * 0.28, 0);
-    painter.line(ax, ay, bx, by, lw, skin);
-    const [hx, hy] = at(h * 0.4, -h * 0.06);
-    painter.disc(hx, hy, h * 0.15, skin, 8);
-    if (religion) haloRing(painter, agent, religion.colour);
-    return;
-  }
-
-  const bounce = walking ? Math.abs(Math.cos(gait * Math.PI * 2)) * h * 0.035 : 0;
-  const drop = h * (pose.crouch * 0.5 - pose.bob) - bounce;
-  const hip = drop;
-  const shoulder = drop - h * (0.42 - pose.crouch * 0.2);
-  const headY = shoulder - h * 0.16;
-  const legSpread = walking ? swingL * h * 0.2 : h * 0.07;
-
-  const l0 = at(0, hip);
-  const l1 = at(-legSpread, hip + h * 0.35 - (walking ? Math.max(0, -swingL) * h * 0.1 : 0));
-  const l2 = at(legSpread, hip + h * 0.35 - (walking ? Math.max(0, swingL) * h * 0.1 : 0));
-  painter.line(l0[0], l0[1], l1[0], l1[1], lw, skin);
-  painter.line(l0[0], l0[1], l2[0], l2[1], lw, skin);
-
-  const s0 = at(0, shoulder);
-  painter.line(l0[0], l0[1], s0[0], s0[1], lw, skin);
-
-  const arm = h * 0.34;
-  const swing = walking ? swingL * 0.45 : 0;
-  const aL = pose.armL - swing;
-  const aR = pose.armR + swing;
-  const hL = at(Math.sin(aL) * arm, shoulder + Math.cos(aL) * arm);
-  const hR = at(Math.sin(aR) * arm, shoulder + Math.cos(aR) * arm);
-  painter.line(s0[0], s0[1], hL[0], hL[1], lw, skin);
-  painter.line(s0[0], s0[1], hR[0], hR[1], lw, skin);
-
-  const head = at(0, headY);
-  painter.disc(head[0], head[1], h * 0.15, skin, 8);
-
-  const tool = TOOLS[agent.activity];
-  if (tool) {
-    const tip = at(Math.sin(aL) * (arm + h * 0.22), shoulder + Math.cos(aL) * (arm + h * 0.22));
-    painter.line(hL[0], hL[1], tip[0], tip[1], lw * 0.9, rgba(tool));
-  }
-
-  if (agent.wood > 0.5) {
-    const a = at(-h * 0.18, shoulder - h * 0.06);
-    const b = at(h * 0.3, shoulder - h * 0.16);
-    painter.line(a[0], a[1], b[0], b[1], lw * 1.4, rgba('#6b5636'));
-  }
-
-  if (agent.strayingSince !== null) {
-    painter.ring(agent.pos.x, agent.pos.y, 0.75, 0.05, [0.78, 0.35, 0.31, 0.6], 18);
-  }
-  if (sim.selectedId === agent.id) {
-    painter.ring(agent.pos.x, agent.pos.y, 0.55, 0.07, rgba('#d9a441'), 20);
+  // A rite in progress is posed by the step they are on, whatever the last
+  // recorded act was, so "clap, clap, clap, then out after game" reads as
+  // clapping until the clapping is done.
+  const act = riteAct(agent) ?? agent.activity;
+  const selected = sim.selectedId === agent.id;
+  if (selected) {
+    painter.disc(agent.pos.x, agent.pos.y + FOOT, 0.62, rgba('#d9a441', 0.16), 20);
+    painter.ring(agent.pos.x, agent.pos.y + FOOT, 0.62, 0.06, rgba('#d9a441', 0.9), 24);
   }
   if (religion) haloRing(painter, agent, religion.colour);
+  if (agent.strayingSince !== null) {
+    painter.ring(agent.pos.x, agent.pos.y + FOOT, 0.75, 0.05, [0.78, 0.35, 0.31, 0.6], 18);
+  }
+
+  drawVesk(
+    painterSink(painter),
+    { ...agent, walking: agent.target !== null },
+    act,
+    sim.tick,
+    { x: agent.pos.x, y: agent.pos.y + FOOT, size: FIGURE_SIZE, px, light: 0.55 + sim.daylight * 0.45 },
+  );
+
+  // Eyes on the sky: a faint broken line up from the head, so a field of Vesk
+  // all waiting on the same answer is visible from across the map.
+  if (agent.feel?.kind === 'watch' && sim.tick <= agent.feel.until) {
+    for (let i = 0; i < 4; i++) {
+      const y0 = agent.pos.y - 0.9 - i * 0.28;
+      painter.line(agent.pos.x, y0, agent.pos.x, y0 - 0.14, 0.035, [0.72, 0.8, 0.88, 0.32 * (1 - i / 4)]);
+    }
+  }
 }
 
-const TOOLS: Partial<Record<string, string>> = {
-  chop: '#8a6a3a', build: '#8a6a3a', harvest: '#9a8a4a', tend: '#7a7a4a',
-  sow: '#7a7a4a', firewood: '#6b5636', forage: '#6f7a56',
-};
+/** Figures stand a little below the tile centre, so their feet are on it. */
+const FOOT = 0.32;
+/** A Vesk is drawn a bit larger than a tile, so a pose reads at village zoom. */
+const FIGURE_SIZE = 1.35;
+
+/** The act a rite in progress is on, if there is one. */
+export function riteAct(agent: Agent): ActivityId | null {
+  const rite = agent.rite;
+  if (!rite || rite.step >= rite.acts.length) return null;
+  return rite.acts[Math.max(0, rite.step)] ?? null;
+}
 
 function haloRing(painter: Painter, agent: Agent, colour: string): void {
-  const c = rgba(colour, 0.35 + agent.devotion * 0.5);
-  const cy = agent.pos.y + 0.3;
-  let px = agent.pos.x + 0.28;
+  const c = rgba(colour, 0.16 + agent.devotion * 0.3);
+  const cy = agent.pos.y + FOOT + 0.02;
+  let px = agent.pos.x + 0.5;
   let py = cy;
   for (let i = 1; i <= 16; i++) {
     const a = (i / 16) * Math.PI * 2;
-    const x = agent.pos.x + Math.cos(a) * 0.28;
-    const y = cy + Math.sin(a) * 0.11;
+    const x = agent.pos.x + Math.cos(a) * 0.5;
+    const y = cy + Math.sin(a) * 0.16;
     painter.line(px, py, x, y, 0.05, c);
     px = x;
     py = y;
   }
 }
 
-function moodColour(mood: number, health: number): [number, number, number, number] {
-  if (health < 0.35) return rgba('#8c7d72');
-  if (mood > 0.25) return rgba('#e4d6a8');
-  if (mood < -0.25) return rgba('#a58f96');
-  return rgba('#cfc4ae');
-}
-
 /** How much of the action label to show, for the overlay to use. */
 export function intentLine(agent: Agent): string {
-  const best = agent.deliberation[0];
-  return best
-    ? `${ACTIONS[agent.action].label} · ${best.score >= 8 ? best.score.toFixed(0) : best.score.toFixed(2)}`
-    : ACTIONS[agent.action].label;
+  // Scores stay in the inspector's "why" view; the map shows only what they are doing.
+  return ACTIONS[agent.action].label;
 }

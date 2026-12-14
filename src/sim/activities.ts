@@ -17,6 +17,11 @@ export const ACTIVITIES: Record<ActivityId, ActivityDef> = {
   harvest:   { label: 'harvest',        verb: 'took in the harvest',       gerund: 'harvesting',               glyph: '⋔', social: true,  work: true },
   forage:    { label: 'forage',         verb: 'foraged',                   gerund: 'foraging',                 glyph: '❦', social: false, work: true },
   haul:      { label: 'haul',           verb: 'hauled timber back',        gerund: 'hauling timber',           glyph: '≣', social: false, work: true },
+  // The uncertain work. A trip out after game or fish may come good or come home
+  // empty, and nothing the hunter can see decides which - which is exactly where
+  // Malinowski found magic grows.
+  hunt:      { label: 'hunt',           verb: 'went out after game',       gerund: 'hunting',                  glyph: '➶', social: false, work: true },
+  fish:      { label: 'fish',           verb: 'fished from the shore',     gerund: 'fishing',                  glyph: '⌇', social: false, work: true },
 
   // ---- upkeep
   eat:       { label: 'eat',            verb: 'ate',                       gerund: 'eating',                   glyph: '◗', social: true,  work: false },
@@ -68,8 +73,6 @@ export const IDLE_ACTIVITIES: ActivityId[] = [
 export const FACETS: Record<FacetId, FacetDef> = {
   alone:      { label: 'alone',              phrase: 'alone',                     weight: 1.15 },
   in_group:   { label: 'in company',         phrase: 'with others',               weight: 0.85 },
-  at_night:   { label: 'at night',           phrase: 'at night',                  weight: 1.35 },
-  at_dawn:    { label: 'at first light',     phrase: 'at first light',            weight: 1.2 },
   in_rain:    { label: 'in the rain',        phrase: 'in the rain',               weight: 1.1 },
   in_cold:    { label: 'in the cold',        phrase: 'in the cold',               weight: 1.0 },
   in_heat:    { label: 'in the heat',        phrase: 'in the heat',               weight: 1.0 },

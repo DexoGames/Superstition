@@ -2,7 +2,7 @@
 type: process
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree
 consumes: [../objects/belief/belief.md, ../objects/agent/agent.md, ../objects/agent/encounter-field.md]
 produces: [../objects/runtime/effect.md, ../objects/story/story-record.md, ../objects/agent/social-signals.md]
 ---
@@ -64,3 +64,7 @@ Separately, and reading a *different output of the same function*: `drawnIn` (`i
 
 - Objects: [encounter-field](../objects/agent/encounter-field.md), [Belief](../objects/belief/belief.md), [Effect](../objects/runtime/effect.md)
 - Source: `src/sim/interaction.ts`, `src/sim/reading.ts:49`, `src/sim/sim.ts:704`
+
+## Broken rules (2026-12)
+
+`witnessedViolation` (`interaction.ts`) now requires the whole rule to be satisfied by what the other was seen doing (`satisfiedBy` over their recent records and `dayView`), and weights the offence by `stake`: 1 for communal outcomes, 0.35 for personal luck. A `seen_breaking` reading is no longer chronicled; `resolveMeeting` hands it to `scold` (`observe.ts`), which draws a `scold` link, sets `scorn` on both, and may make the breaker stop and take the rule on. What gets a chronicle line is decided by `chronicleLine` (`observe.ts`), not by `readMeeting`.

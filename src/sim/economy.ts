@@ -249,6 +249,10 @@ export function updateEconomy(sim: Simulation): void {
     0,
     sim.store.wood - perDay(0.02) * sim.store.wood * (1 + sim.store.wood / 60),
   );
+  // Meat will not keep. A third of it is gone in a day, so a catch is a feast
+  // and then it is over, and the hunters have to go out again - which is what
+  // keeps the uncertain work in front of everybody instead of once a season.
+  sim.store.meat = Math.max(0, sim.store.meat - perDay(0.4) * sim.store.meat);
 
   // Forest regrows slowly, on a sparse sweep like the food does. One tile in
   // forty per tick, so the rate below is charged per visit rather than per tick.

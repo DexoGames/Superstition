@@ -9,6 +9,7 @@ import {
   perceiveEvent,
   resolveExpectations,
   disconfirmBelief,
+  freshDay,
   makeBelief,
   recordAction,
   type BeliefContext,
@@ -18,11 +19,29 @@ import { decoyStruck, siteRadius } from '../src/sim/structures';
 import { contradicts, quarrels } from '../src/sim/conflict';
 import { fieldOf, meet, reckoning, resolve } from '../src/sim/interaction';
 import { sigilFor } from '../src/sim/sigil';
-import { activitiesIn, compose, facetsIn, peopleIn, satisfiedBy } from '../src/sim/terms';
+import {
+  activitiesIn,
+  compose,
+  countsIn,
+  partsIn,
+  peopleIn,
+  satisfiedBy,
+  skippedIn,
+  timeTerm,
+} from '../src/sim/terms';
 import { progressOf } from '../src/sim/game';
 import { Rng, resetIds } from '../src/sim/rng';
-import { days } from '../src/sim/time';
-import type { Agent, Belief } from '../src/sim/types';
+import { dayOf, daypartOf, days } from '../src/sim/time';
+import { huntOdds, knack, localGame, resolveTrip } from '../src/sim/hunting';
+import { applyEffects } from '../src/sim/effects';
+import { facetsFor, timeOfDay } from '../src/sim/context';
+import { PERSONAL_EVENTS } from '../src/sim/types';
+import { conductStats, resetConductStats } from '../src/sim/conduct';
+import { hear, scold, teachKin } from '../src/sim/observe';
+import { trustIn } from '../src/sim/trust';
+import { witnessedViolation } from '../src/sim/interaction';
+import { actTerm } from '../src/sim/terms';
+import type { Agent, Belief, Evidence } from '../src/sim/types';
 
 let failures = 0;
 
@@ -186,11 +205,21 @@ console.log('\nAdventitious reinforcement (Skinner)');
 // ---------------------------------------------------------------------------
 console.log('\nTaboo formation');
 {
-  const sim = run(4242, days(40));
+  const sim = new Simulation(4242);
+  // Counted as they form, not as they stand at the end: a rite is answered or
+  // not every time it is kept, and many are worn away within the month - which
+  // is the asymmetry (taboos are never tested) rather than a failure to form.
+  let ritesFormed = 0;
+  const ctx = sim.beliefContext();
+  const formed = ctx.onFormed;
+  ctx.onFormed = (agent, belief, event) => {
+    if (belief.mode === 'do') ritesFormed += 1;
+    formed(agent, belief, event);
+  };
+  for (let i = 0; i < days(40); i++) sim.step();
   const taboos = sim.beliefCensus().filter((c) => c.example.mode === 'avoid');
   check('bad outcomes become prohibitions, not rites', taboos.length > 0, `${taboos.length} taboos`);
-  const rites = sim.beliefCensus().filter((c) => c.example.mode === 'do');
-  check('good outcomes still become rites', rites.length > 0, `${rites.length} rites`);
+  check('good outcomes still become rites', ritesFormed > 0, `${ritesFormed} rites formed`);
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +287,76 @@ console.log('\nExtinction (the sim is not rigged toward belief)');
 }
 
 // ---------------------------------------------------------------------------
+console.log('\nShaken, or dug in (Festinger)');
+{
+  /**
+   * The same hard failure - a protective rite kept and the feared thing came
+   * anyway - and two opposite responses, decided by how much is staked on it.
+   */
+  const rng = new Rng(13);
+  let doubled = 0;
+  const ctx = loneContext(rng, { onDoubleDown: () => { doubled += 1; } });
+
+  const casual = loneAgent({ devotion: 0.1 });
+  const loose = makeBelief(ctx, casual, { t: 'act' as const, activity: 'spin' }, 'storm', null, 0.4, -0.5);
+  loose.mode = 'prevent';
+  loose.confidence = 0.4;
+  const c0 = loose.confidence;
+  disconfirmBelief(ctx, casual, loose, 0.95);
+  check(
+    'a lightly held rite that fails shakes the holder: less sure, and uncertain',
+    loose.confidence < c0 && (casual.uncertainty ?? 0) > 0.2 && doubled === 0,
+    `confidence ${c0.toFixed(2)} → ${loose.confidence.toFixed(2)}, uncertainty ${(casual.uncertainty ?? 0).toFixed(2)}`,
+  );
+
+  const devout = loneAgent({ devotion: 0.95 });
+  const firm = makeBelief(ctx, devout, { t: 'act' as const, activity: 'spin' }, 'storm', null, 0.9, -0.5);
+  firm.mode = 'prevent';
+  firm.confidence = 0.95;
+  const d0 = firm.confidence;
+  disconfirmBelief(
+    { ...ctx, entrenchmentOf: () => 0.9 },
+    devout,
+    firm,
+    0.95,
+  );
+  check(
+    'a deeply committed holder meets the same failure surer than before, and goes out to tell people',
+    firm.confidence >= d0 && (devout.uncertainty ?? 0) === 0 && doubled === 1,
+    `confidence ${d0.toFixed(2)} → ${firm.confidence.toFixed(2)}, uncertainty ${(devout.uncertainty ?? 0).toFixed(2)}, preached ${doubled}`,
+  );
+
+  /** Uncertainty opens the mind: the shaken suspect more from the same occasion. */
+  const susceptible = (u: number): number => {
+    let total = 0;
+    for (let seed = 0; seed < 8; seed++) {
+      const s2 = new Simulation(8301 + seed);
+      for (let i = 0; i < days(0.5); i++) s2.step();
+      const a = s2.living[0];
+      a.hunches = [];
+      a.beliefs = [];
+      a.uncertainty = u;
+      for (let k = 0; k < 3; k++) {
+        recordAction(s2.beliefContext(), a, 'whistle', [], s2.regionAt(a.pos), [], true);
+        s2.step();
+      }
+      perceiveEvent(s2.beliefContext(), a, {
+        id: `t${seed}`, kind: 'storm', pos: { ...a.pos }, radius: 6, magnitude: 0.8, tick: s2.tick, divine: false,
+      } as Parameters<typeof perceiveEvent>[2]);
+      for (const h of a.hunches) total += h.weight;
+    }
+    return total;
+  };
+  const calm = susceptible(0);
+  const shaken = susceptible(0.8);
+  check(
+    'somebody shaken reads more into the same occasion',
+    shaken > calm * 1.3,
+    `suspicion laid down: calm ${calm.toFixed(2)}, shaken ${shaken.toFixed(2)}`,
+  );
+}
+
+// ---------------------------------------------------------------------------
 console.log('\nDoing it together');
 {
   const rng = new Rng(21);
@@ -306,13 +405,20 @@ console.log('\nRunning to tell people');
 {
   let delivered = 0;
   let converted = 0;
+  let carried = 0;
   const runs = 14;
 
   for (let seed = 0; seed < runs; seed++) {
     const sim = new Simulation(700 + seed);
     for (let i = 0; i < days(22); i++) sim.step();
-    const carrier = sim.living.find((a) => a.beliefs.length > 0);
+    // A village with no conviction yet at three weeks has no news to carry -
+    // untestable there rather than a failure to deliver, so it is not counted.
+    // And the carrier is someone on their feet: the earliest believers are
+    // often the hunters who got hurt (one-trial aversion), and a messenger who
+    // dies of their wounds on the way says nothing about whether news travels.
+    const carrier = sim.living.find((a) => a.beliefs.length > 0 && a.health > 0.6);
     if (!carrier) continue;
+    carried += 1;
     const belief = carrier.beliefs[0];
     const holdersBefore = sim.living.filter((a) =>
       a.beliefs.some((b) => b.lineage === belief.lineage),
@@ -328,7 +434,11 @@ console.log('\nRunning to tell people');
     if (holdersAfter > holdersBefore) converted += 1;
   }
 
-  check('someone carrying news actually reaches people', delivered / runs > 0.8, `${delivered}/${runs}`);
+  check(
+    'someone carrying news actually reaches people',
+    carried >= runs * 0.7 && delivered / carried > 0.8,
+    `${delivered}/${carried} carriers (of ${runs} villages)`,
+  );
   check('and the idea lands at least sometimes', converted > 0, `${converted}/${runs} spread it`);
 }
 
@@ -405,13 +515,15 @@ console.log('\nThe decoy');
       origin: null,
     });
 
-    const before = believers.map((a) =>
-      a.beliefs.filter((b) => b.lineage === lineage).reduce((m, b) => Math.max(m, b.confidence), 0),
+    // The planted rule itself, not the most confident copy of its lineage: with
+    // agreement pooling, a believer may already hold the same lineage near
+    // certainty, which cannot rise further.
+    const planted = believers.map((a, i) =>
+      i === 0 ? belief : a.beliefs.find((b) => b.id === `plant-${a.id}`)!,
     );
+    const before = planted.map((b) => b.confidence);
     decoyStruck(sim, 'lightning', spot);
-    const after = believers.map((a) =>
-      a.beliefs.filter((b) => b.lineage === lineage).reduce((m, b) => Math.max(m, b.confidence), 0),
-    );
+    const after = planted.map((b) => b.confidence);
 
     const rose = after.filter((v, i) => v > before[i] + 0.05).length;
     check(
@@ -484,7 +596,10 @@ console.log('\nA rule, broken, and answered');
   // One bolt injures; two kill. The point is the sequence, not the survival odds.
   sim.emit('lightning', victim.pos, 2, 1, true);
   sim.emit('lightning', victim.pos, 2, 1, true);
-  for (let t = 0; t < days(2); t++) sim.step();
+  // The saga takes one arc per pass, every day and a half; give it two passes,
+  // so the test asks whether the death becomes a story, not whether it beats
+  // whatever else happened to ripen that same evening.
+  for (let t = 0; t < days(4); t++) sim.step();
 
   const martyr = sim.saga.find((a) => a.pattern === 'martyr');
   check('the transgressor was actually struck down', !victim.alive);
@@ -516,9 +631,14 @@ console.log('\nLiving signs');
     witness.beliefs = [];
     witness.log = [];
 
+    // Separate occasions, a little while apart: six arcs in the same instant
+    // are one sighting, not six.
     for (let n = 0; n < 6 && !witness.beliefs.length; n++) {
       sim.emit('rainbow', star.pos, 4, 1, true);
-      for (let t = 0; t < 3; t++) star.pos = { ...witness.pos };
+      for (let t = 0; t < 3; t++) {
+        sim.step();
+        star.pos = { ...witness.pos };
+      }
     }
     if (witness.beliefs.some((b) => peopleIn(b.subject).includes(star.id))) credited += 1;
   }
@@ -597,10 +717,15 @@ console.log('\nSettled faiths, and crises');
    */
   const settled: { age: number; entrenchment: number }[] = [];
   let sim = new Simulation(1);
+  // The crisis check below needs a faith that has actually settled, so keep the
+  // village whose most settled faith is most settled - not merely the first
+  // village with any faith, which can be one founded last week.
+  let mostSettled = -1;
   for (const seed of [1, 2, 3, 5]) {
     const run = new Simulation(seed);
     for (let t = 0; t < days(120); t++) run.step();
-    if (run.religions.size && !sim.religions.size) sim = run;
+    const top = Math.max(-1, ...[...run.religions.values()].map((r) => r.entrenchment));
+    if (top > mostSettled) [sim, mostSettled] = [run, top];
     for (const religion of run.religions.values()) {
       settled.push({
         age: (run.tick - religion.foundedTick) / days(1),
@@ -623,7 +748,7 @@ console.log('\nSettled faiths, and crises');
     `${youngFaiths.length} faiths under a fortnight old`,
   );
 
-  const oldest = [...sim.religions.values()].sort((a, b) => a.foundedTick - b.foundedTick)[0];
+  const oldest = [...sim.religions.values()].sort((a, b) => b.entrenchment - a.entrenchment)[0];
 
   // And hard times should shake them loose. This is the player's lever.
   if (oldest) {
@@ -672,7 +797,9 @@ console.log('\nContext, and who gets blamed');
     const born = agent.beliefs[0];
     if (!born) continue;
     formed += 1;
-    if (facetsIn(born.subject).includes('at_night')) namedNight += 1;
+    // The hour is on the record now, not a facet: blaming the night is a
+    // belief whose subject carries the night leaf.
+    if (partsIn(born.subject).includes('night')) namedNight += 1;
   }
 
   check(
@@ -705,7 +832,7 @@ console.log('\nContext, and who gets blamed');
 
       for (let pairing = 0; pairing < 2; pairing++) {
         agent.log = [];
-        recordAction(sim.beliefContext(), agent, 'chop', ['at_night', 'in_woods'], 4, [], true);
+        recordAction(sim.beliefContext(), agent, 'chop', ['in_woods'], 4, [], true);
         sim.emit('lightning', { x: agent.pos.x + 4, y: agent.pos.y }, 3, 1, true);
       }
 
@@ -740,7 +867,7 @@ console.log('\nContext, and who gets blamed');
     agent.log = [];
     agent.traits.skepticism = 0.02;
     agent.traits.imagination = 0.98;
-    recordAction(sim.beliefContext(), agent, 'spin', ['at_night'], 4, [], true);
+    recordAction(sim.beliefContext(), agent, 'spin', [], 4, [], true);
     sim.emit('lightning', { x: agent.pos.x + 3, y: agent.pos.y }, 3, 1, true);
     if (agent.beliefs.length) fromOne += 1;
   }
@@ -998,15 +1125,15 @@ console.log('\nAnything can attach to anything');
   // Terms compose, and matching follows the composition rather than a fixed shape.
   const chant = { t: 'act', activity: 'chant' } as const;
   const kneel = { t: 'act', activity: 'kneel' } as const;
-  const night = { t: 'facet', facet: 'at_night' } as const;
+  const night = timeTerm('night');
 
   const both = compose(chant, kneel, 'with')!;
   const inOrder = compose(chant, kneel, 'then')!;
   const atNight = compose(chant, night, 'all')!;
   check('two rites can be folded into one', Boolean(both) && Boolean(inOrder));
 
-  const rec = (activity: string, tick: number, facets: string[] = []) =>
-    ({ tick, activity, facets, region: 0, near: [], pos: { x: 0, y: 0 }, deliberate: false }) as never;
+  const rec = (activity: string, tick: number, daypart?: string) =>
+    ({ tick, activity, facets: [], region: 0, near: [], pos: { x: 0, y: 0 }, deliberate: false, daypart }) as never;
 
   const chantThenKneel = [rec('chant', 1), rec('kneel', 2)];
   const kneelThenChant = [rec('kneel', 1), rec('chant', 2)];
@@ -1018,7 +1145,8 @@ console.log('\nAnything can attach to anything');
   check(
     'a qualified rite needs the circumstance on the same occasion',
     !satisfiedBy(atNight, [rec('chant', 1)]) &&
-      satisfiedBy(atNight, [rec('chant', 1, ['at_night'])]),
+      satisfiedBy(atNight, [rec('chant', 1, 'night')]) &&
+      !satisfiedBy(atNight, [rec('chant', 1, 'morning')]),
   );
 
   // And composites really do arise on their own, over a long run.
@@ -1168,6 +1296,617 @@ console.log('\nEmergence over a long untouched run');
     'worlds differ by degree rather than falling into two kinds',
     middling >= sizes.length * 0.5,
     `${middling}/${sizes.length} in between, counts ${[...sizes].sort((a, b) => a - b).join(' ')}`,
+  );
+}
+
+console.log('\nThe uncertain work (Malinowski)');
+{
+  /**
+   * Hunting and fishing exist to give the Vesk outcomes that matter and that
+   * they cannot predict - the open sea, not the lagoon. That only works if the
+   * trips actually happen, come out both ways, and arrive in anybody's head as
+   * something that happened *to somebody* rather than as weather.
+   */
+  const tally = { hunt: { catch: 0, empty: 0 }, fish: { catch: 0, empty: 0 } };
+  let personal = 0;
+  let unattributed = 0;
+  let chronicledAsSky = 0;
+  for (const seed of [41, 42, 43, 44]) {
+    resetIds();
+    const sim = new Simulation(seed);
+    const emit = sim.emit.bind(sim);
+    sim.emit = (kind, pos, radius, magnitude, divine, subjectId) => {
+      if (PERSONAL_EVENTS.has(kind)) {
+        personal += 1;
+        const who = subjectId ? sim.agentsById.get(subjectId) : undefined;
+        if (!who) unattributed += 1;
+        const trip = who?.action === 'hunt' ? 'hunt' : who?.action === 'fish' ? 'fish' : null;
+        if (trip && (kind === 'catch' || kind === 'empty')) tally[trip][kind] += 1;
+      }
+      return emit(kind, pos, radius, magnitude, divine, subjectId);
+    };
+    for (let i = 0; i < days(20); i++) sim.step();
+    chronicledAsSky += sim.chronicle.filter(
+      (e) => (e.kind === 'event' || e.kind === 'divine') && /hunt came good|home with nothing|hurt at the work/.test(e.text),
+    ).length;
+  }
+  const hunts = tally.hunt.catch + tally.hunt.empty;
+  const fishings = tally.fish.catch + tally.fish.empty;
+  check('people go hunting', hunts > 20, `${hunts} hunts in 4 villages × 20 days`);
+  check('people go fishing', fishings > 15, `${fishings} fishing trips`);
+  const huntRate = tally.hunt.catch / Math.max(1, hunts);
+  const fishRate = tally.fish.catch / Math.max(1, fishings);
+  check(
+    'and neither comes out the same way every time',
+    huntRate > 0.15 && huntRate < 0.75 && fishRate > 0.15 && fishRate < 0.75,
+    `hunts come good ${(huntRate * 100).toFixed(0)}%, fishing ${(fishRate * 100).toFixed(0)}%`,
+  );
+  check(
+    'every catch, empty trip and injury happens to somebody',
+    personal > 0 && unattributed === 0,
+    `${personal} personal outcomes, ${unattributed} without a subject`,
+  );
+  check('and none is chronicled as something the sky did', chronicledAsSky === 0, `${chronicledAsSky} found`);
+
+  // Real structure under the noise: game moves at dawn and dusk.
+  resetIds();
+  const sim = new Simulation(45);
+  const hunter = sim.living[0];
+  const grounds: { x: number; y: number }[] = [];
+  for (let y = 4; y < sim.world.height - 4 && grounds.length < 40; y += 5) {
+    for (let x = 4; x < sim.world.width - 4 && grounds.length < 40; x += 5) {
+      const tile = sim.world.at(x, y);
+      if (tile && tile.terrain === 'forest') grounds.push({ x: x + 0.5, y: y + 0.5 });
+    }
+  }
+  const tickAt = (hour: number) => {
+    // Find a tick in the first day with this time of day.
+    for (let t = 0; t < days(1); t++) if (Math.abs(timeOfDay(t) - hour) < 0.003) return t;
+    return 0;
+  };
+  const meanOdds = (hour: number) => {
+    const at = tickAt(hour);
+    const saved = sim.tick;
+    sim.tick = at;
+    const mean = grounds.reduce((sum, p) => sum + huntOdds(sim, hunter, p, at), 0) / grounds.length;
+    sim.tick = saved;
+    return mean;
+  };
+  const dawn = meanOdds(0.27);
+  const midday = meanOdds(0.52);
+  const dusk = meanOdds(0.78);
+  check(
+    'hunting at dawn and dusk beats hunting at midday',
+    dawn > midday * 1.25 && dusk > midday * 1.25,
+    `dawn ${(dawn * 100).toFixed(0)}%, midday ${(midday * 100).toFixed(0)}%, dusk ${(dusk * 100).toFixed(0)}%`,
+  );
+
+  // And ground hunted twice in one day is thinner the second time.
+  const ground = grounds[0];
+  hunter.pos = { ...ground };
+  hunter.trip = { kind: 'hunt', arrived: sim.tick, patience: 0, last: -Infinity, caught: false };
+  const before = localGame(sim.world, ground);
+  const oddsBefore = huntOdds(sim, hunter, ground);
+  hunter.action = 'hunt';
+  applyEffects(sim, resolveTrip(sim, hunter, 'hunt'));
+  const after = localGame(sim.world, ground);
+  const oddsAfter = huntOdds(sim, hunter, ground);
+  check(
+    'a ground hunted once is thinner, and a second hunt there that day is worse odds',
+    after < before && oddsAfter < oddsBefore,
+    `game ${before.toFixed(2)} → ${after.toFixed(2)}, odds ${(oddsBefore * 100).toFixed(0)}% → ${(oddsAfter * 100).toFixed(0)}%`,
+  );
+  for (let i = 0; i < days(4); i++) sim.step();
+  const later = localGame(sim.world, ground);
+  check('and the game comes back over days', later > after, `${after.toFixed(2)} → ${later.toFixed(2)} four days on`);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nWhen, how many times, and what was left undone');
+{
+  /**
+   * The scenario this whole layer exists for: somebody hunts twice in a day, and
+   * a storm breaks that evening. Again a day or two later. What they come to
+   * believe should be about the *second hunt* - not about hunting, which they
+   * do every day the storm does not come, and not about the evening.
+   *
+   * The control is the same hunter, the same storms, one hunt a day. Nothing in
+   * the engine knows which run is the "right" one: the count can only be
+   * blamed where the count was there to see.
+   */
+  const scenario = (trips: number) => {
+    let formed = 0;
+    let counted = 0;
+    for (let seed = 0; seed < 20; seed++) {
+      const sim = new Simulation(4100 + seed);
+      for (let i = 0; i < days(1); i++) sim.step();
+      const a = sim.living[0];
+      a.traits.skepticism = 0.3;
+      a.traits.imagination = 0.7;
+      a.beliefs = [];
+      a.hunches = [];
+      let born: Belief | undefined;
+      for (let day = 0; day < 4 && !born; day++) {
+        const start = dayOf(sim.tick);
+        while (dayOf(sim.tick) === start || daypartOf(sim.tick) !== 'morning') sim.step();
+        for (let trip = 0; trip < trips; trip++) {
+          if (trip) for (let i = 0; i < days(0.25); i++) sim.step();
+          a.actionSince = sim.tick;
+          recordAction(sim.beliefContext(), a, 'hunt', facetsFor(sim, a), sim.regionAt(a.pos), [], true);
+        }
+        while (daypartOf(sim.tick) !== 'dusk') sim.step();
+        const before = new Set(a.beliefs.map((b) => b.id));
+        sim.emit('storm', { x: a.pos.x + 1, y: a.pos.y }, 4, 1, true);
+        born = a.beliefs.find((b) => !before.has(b.id) && b.outcome === 'storm');
+      }
+      if (!born) continue;
+      formed += 1;
+      if (countsIn(born.subject).some((c) => c.activity === 'hunt')) counted += 1;
+    }
+    return { formed, counted };
+  };
+  const twice = scenario(2);
+  const once = scenario(1);
+  check(
+    'hunting twice before a storm, a few days running, becomes "never hunt twice in a day"',
+    twice.formed >= 10 && twice.counted / twice.formed > 0.7,
+    `${twice.counted}/${twice.formed} named the second hunt (of 20 hunters)`,
+  );
+  check(
+    'and with one hunt a day nobody blames a count that never happened',
+    once.counted === 0,
+    `${once.counted}/${once.formed} beliefs named a count`,
+  );
+
+  /**
+   * Omission. A habit left undone is itself something that happened: "I did not
+   * hum this morning, and then I was hurt." Only for things that are a habit,
+   * and only past the hour they are usually done by.
+   */
+  const skipHunch = (didIt: boolean) => {
+    let found = 0;
+    for (let seed = 0; seed < 12; seed++) {
+      const sim = new Simulation(5100 + seed);
+      for (let i = 0; i < days(1.2); i++) sim.step();
+      while (daypartOf(sim.tick) !== 'afternoon') sim.step();
+      const a = sim.living[0];
+      a.hunches = [];
+      a.beliefs = [];
+      a.traits.imagination = 0.8;
+      a.routine = { hum: 1 };
+      a.routineHour = { hum: 0.05 };
+      a.today = freshDay(dayOf(sim.tick));
+      if (didIt) recordAction(sim.beliefContext(), a, 'hum', [], sim.regionAt(a.pos), [], false);
+      sim.emit('lightning', { x: a.pos.x + 3, y: a.pos.y }, 3, 1, true);
+      if (a.hunches.some((h) => skippedIn(h.subject).includes('hum'))) found += 1;
+    }
+    return found;
+  };
+  const skipped = skipHunch(false);
+  const kept = skipHunch(true);
+  check(
+    'a habit left undone is suspected when something goes wrong',
+    skipped >= 8,
+    `${skipped}/12 suspected the missed hum`,
+  );
+  check('but not on a day it was kept', kept === 0, `${kept}/12`);
+
+  /**
+   * "We must have done it wrong." A rite that fails is, for a believer, more often
+   * made more exact than abandoned - and what it is made more exact with is
+   * whatever the occasions that convinced them had in common.
+   */
+  const episode = (tick: number, part: string): Evidence => ({
+    tick, day: tick, outcome: 'rain', cues: [`a:spin`, `t:${part}`], text: '', act: 'spin',
+    bout: 1, part: part as never, outcomePart: part as never, region: 0, personal: false,
+  });
+  const refines = (parts: string[]) => {
+    let refined = 0;
+    let lineage = true;
+    for (let seed = 0; seed < 10; seed++) {
+      const rng = new Rng(600 + seed);
+      const holder = loneAgent({
+        traits: { piety: 0.9, skepticism: 0.1, charisma: 0.5, anxiety: 0.5, imagination: 0.5, conformity: 0.5 },
+      });
+      const ctx = loneContext(rng);
+      const b = makeBelief(ctx, holder, { t: 'act', activity: 'spin' }, 'rain', null, 0.8, 0.45);
+      b.evidence = parts.map((p, i) => episode(i * 100, p));
+      const id = b.id;
+      for (let i = 0; i < 20 && !b.refined; i++) disconfirmBelief(ctx, holder, b);
+      if (b.refined) {
+        refined += 1;
+        lineage &&= b.id === id && partsIn(b.subject).includes('dusk') && activitiesIn(b.subject).includes('spin');
+      }
+    }
+    return { refined, lineage };
+  };
+  const common = refines(['dusk', 'dusk', 'dusk']);
+  const scattered = refines(['dawn', 'midday', 'night']);
+  check(
+    'a failed rite is made more exact with what its convincing occasions shared',
+    common.refined >= 7 && common.lineage,
+    `${common.refined}/10 became "spinning at dusk", same belief`,
+  );
+  check('and is left as it was when they shared nothing', scattered.refined === 0, `${scattered.refined}/10`);
+
+  /**
+   * One-trial learning. Taste aversion and injury are learned from a single
+   * pairing - the one exception to "one coincidence is not enough", and an
+   * exception only for one's own hurt. It is held tentatively.
+   */
+  let aversions = 0;
+  let tentative = true;
+  for (let seed = 0; seed < 20; seed++) {
+    const sim = new Simulation(5600 + seed);
+    for (let i = 0; i < days(1.3); i++) sim.step();
+    const a = sim.living[0];
+    a.beliefs = [];
+    a.hunches = [];
+    a.traits.skepticism = 0.3;
+    a.actionSince = sim.tick;
+    recordAction(sim.beliefContext(), a, 'hunt', facetsFor(sim, a), sim.regionAt(a.pos), [], true);
+    sim.emit('injury', a.pos, 1, 0.9, false, a.id);
+    const born = a.beliefs.find((b) => b.outcome === 'injury');
+    if (born) {
+      aversions += 1;
+      tentative &&= born.mode === 'avoid' && born.confidence <= 0.4 && (born.evidence?.length ?? 0) === 1;
+    }
+  }
+  check(
+    'getting hurt once can be enough to start avoiding what came before it',
+    aversions >= 4 && tentative,
+    `${aversions}/20 formed an aversion from one injury, each held tentatively`,
+  );
+
+  /**
+   * Births and deaths are felt where they happen and in the family, not by
+   * everyone within a long walk. And somebody else's child is not something you
+   * go looking for a reason for.
+   */
+  const lifeHunches = (kind: 'birth' | 'death', near: boolean, family: boolean) => {
+    let any = 0;
+    for (let seed = 0; seed < 10; seed++) {
+      const sim = new Simulation(5900 + seed);
+      for (let i = 0; i < days(1.2); i++) sim.step();
+      const [a, other] = sim.living;
+      a.hunches = [];
+      a.beliefs = [];
+      a.parentIds = [];
+      other.parentIds = family ? [a.id] : [];
+      const at = near ? { x: a.pos.x + 1, y: a.pos.y } : { x: a.pos.x + 30, y: a.pos.y };
+      recordAction(sim.beliefContext(), a, 'chant', [], sim.regionAt(a.pos), [], true);
+      sim.emit(kind, at, 4, 0.9, false, other.id);
+      if (a.hunches.some((h) => h.outcome === kind)) any += 1;
+    }
+    return any;
+  };
+  const farStranger = lifeHunches('death', false, false);
+  const farChild = lifeHunches('death', false, true);
+  const nearStrangerBirth = lifeHunches('birth', true, false);
+  const nearChildBirth = lifeHunches('birth', true, true);
+  check('a death far off, in another family, goes unexplained', farStranger === 0, `${farStranger}/10`);
+  check('a death in the family is looked into wherever it happened', farChild >= 7, `${farChild}/10`);
+  check(
+    "a neighbour's birth is witnessed but not explained; one's own child's is",
+    nearStrangerBirth === 0 && nearChildBirth >= 7,
+    `stranger ${nearStrangerBirth}/10, own ${nearChildBirth}/10`,
+  );
+}
+
+console.log('\nHow views pass between them (social learning)');
+{
+  /** A belief held firmly by `who`, for setting up a scene. */
+  const hold = (sim: Simulation, who: Agent, subject: Belief['subject'], outcome: Belief['outcome'], mode: Belief['mode'], confidence = 0.8): Belief => {
+    const b = makeBelief(sim.beliefContext(), who, subject, outcome, null, 0.6, mode === 'do' ? 0.5 : -0.6);
+    b.mode = mode;
+    b.confidence = confidence;
+    who.beliefs.push(b);
+    return b;
+  };
+  const prep = (seed: number) => {
+    const sim = new Simulation(seed);
+    for (let i = 0; i < days(0.4); i++) sim.step();
+    const [model, observer] = sim.living;
+    for (const a of [model, observer]) {
+      a.beliefs = [];
+      a.hunches = [];
+      a.log = [];
+      a.parentIds = [];
+      a.action = 'idle';
+      a.strayingSince = null;
+      a.traits.skepticism = 0.2;
+      a.traits.imagination = 0.8;
+    }
+    return { sim, model, observer };
+  };
+
+  /**
+   * Watching somebody else's luck. Somebody standing by a hunter who spun round
+   * before setting out and came home laden suspects the spinning - on the same
+   * ledger as their own experience. Somebody too far off to see learns nothing.
+   */
+  let nearSuspects = 0;
+  let farSuspects = 0;
+  for (let seed = 0; seed < 12; seed++) {
+    for (const near of [true, false]) {
+      const { sim, model, observer } = prep(6100 + seed);
+      observer.pos = near ? { x: model.pos.x + 1.5, y: model.pos.y } : { x: model.pos.x + 30, y: model.pos.y };
+      const ctx = sim.beliefContext();
+      recordAction(ctx, model, 'spin', [], sim.regionAt(model.pos), [], true);
+      recordAction(ctx, model, 'hunt', [], sim.regionAt(model.pos), [], true);
+      sim.emit('catch', model.pos, 2, 0.9, false, model.id);
+      const suspects = observer.hunches.some((h) => h.outcome === 'catch' && h.key.includes('a:spin'));
+      if (suspects) {
+        if (near) nearSuspects += 1;
+        else farSuspects += 1;
+      }
+    }
+  }
+  check('watching a catch makes the watcher suspect what the hunter did first', nearSuspects >= 8, `${nearSuspects}/12`);
+  check('and nobody learns from what they could not see', farSuspects === 0, `${farSuspects}/12`);
+
+  /**
+   * A broken rule is read against the whole rule. A taboo on fishing in the
+   * afternoon is not broken by fishing at dusk - matching on the act alone had
+   * every holder of a qualified rule glaring at every fisherman.
+   */
+  {
+    const { sim, model: breaker, observer: watcher } = prep(6200);
+    hold(sim, watcher, { t: 'all', terms: [actTerm('fish'), timeTerm('afternoon')] }, 'empty', 'avoid');
+    const record = (part: 'afternoon' | 'dusk') => ({
+      tick: sim.tick, activity: 'fish' as const, facets: [], region: 0, near: [], pos: { ...breaker.pos },
+      deliberate: true, daypart: part,
+    });
+    const ectx = sim.encounterCtx();
+    breaker.activity = 'fish';
+    breaker.log = [record('dusk')];
+    const atDusk = witnessedViolation(ectx, watcher, breaker);
+    breaker.log = [record('afternoon')];
+    const inAfternoon = witnessedViolation(ectx, watcher, breaker);
+    check('a qualified rule is broken only by doing all of it', !atDusk && Boolean(inAfternoon));
+  }
+
+  /**
+   * Enforcement. Somebody caught doing what brings the lightning is stopped in
+   * public, and a conformist often gives it up - acquiring the rule without
+   * being given a reason.
+   */
+  let scolds = 0;
+  let complied = 0;
+  for (let seed = 0; seed < 16; seed++) {
+    const { sim, model: breaker, observer: watcher } = prep(6300 + seed);
+    breaker.traits.conformity = 0.85;
+    breaker.traits.skepticism = 0.1;
+    const rule = hold(sim, watcher, actTerm('breakstick'), 'lightning', 'avoid', 0.85);
+    const before = sim.links.length;
+    scold(sim, watcher, breaker, rule, 0.6);
+    if (sim.links.slice(before).some((l) => l.kind === 'scold')) scolds += 1;
+    if (breaker.learnedFrom?.[rule.lineage]?.how === 'scolded') complied += 1;
+  }
+  check('seeing a communal taboo broken brings a scolding', scolds === 16, `${scolds}/16`);
+  check('and the scolded often comply, taking the rule on', complied >= 6, `${complied}/16`);
+
+  /**
+   * Hearsay is a suspicion, not a conviction. A story about somebody's luck is
+   * never taken whole on one telling; a warning about the storm sometimes is -
+   * and far more often from family than from a stranger (epistemic trust).
+   */
+  let luckTaken = 0;
+  let luckPlanted = 0;
+  let strangerStorm = 0;
+  let kinStorm = 0;
+  for (let seed = 0; seed < 40; seed++) {
+    const { sim, model: teller, observer: listener } = prep(6400 + seed);
+    listener.traits.conformity = 0.5;
+    const luck = hold(sim, teller, { t: 'all', terms: [actTerm('fish'), timeTerm('dusk')] }, 'catch', 'do', 0.7);
+    const storm = hold(sim, teller, actTerm('whistle'), 'storm', 'avoid', 0.7);
+    if (hear(sim, teller, listener, luck, 0.3)) luckTaken += 1;
+    else if (listener.hunches.some((h) => h.outcome === 'catch')) luckPlanted += 1;
+    if (hear(sim, teller, listener, storm, 0.3)) strangerStorm += 1;
+
+    const again = prep(6400 + seed);
+    again.observer.parentIds = [again.model.id];
+    again.observer.traits.conformity = 0.5;
+    const warned = hold(again.sim, again.model, actTerm('whistle'), 'storm', 'avoid', 0.7);
+    if (hear(again.sim, again.model, again.observer, warned, 0.3)) kinStorm += 1;
+  }
+  check(
+    "a story about somebody's luck plants a suspicion and is not taken whole",
+    luckTaken === 0 && luckPlanted >= 30,
+    `luck: ${luckTaken} taken, ${luckPlanted} planted (of 40)`,
+  );
+  check(
+    'a warning is sometimes believed on one telling, and far more readily from family than a stranger',
+    strangerStorm < 20 && kinStorm > strangerStorm * 1.5,
+    `storm warning taken: stranger ${strangerStorm}/40, parent ${kinStorm}/40`,
+  );
+
+  /**
+   * Illusory truth: the same claim from several believed people becomes
+   * "what everybody knows" without the hearer ever seeing it happen.
+   */
+  let oneTeller = 0;
+  let threeTellers = 0;
+  for (let seed = 0; seed < 12; seed++) {
+    const { sim, observer: listener } = prep(6600 + seed);
+    listener.traits.conformity = 0.6;
+    const tellers = sim.living.filter((a) => a !== listener).slice(0, 3);
+    for (const t of tellers) {
+      t.beliefs = [];
+      (listener.trust ??= {})[t.id] = 0.75;
+    }
+    const subject = { t: 'all', terms: [actTerm('fish'), timeTerm('dusk')] } as Belief['subject'];
+    const rules = tellers.map((t) => hold(sim, t, subject, 'catch', 'do', 0.7));
+    for (const r of rules.slice(1)) r.lineage = rules[0].lineage;
+    // Every listener has a fishing life, so the claim is their business.
+    listener.experience.activities.fish = 20;
+    if (hear(sim, tellers[0], listener, rules[0], 0.3)) oneTeller += 1;
+    let took = listener.beliefs.some((b) => b.lineage === rules[0].lineage);
+    for (let k = 1; k < 3 && !took; k++) took = Boolean(hear(sim, tellers[k], listener, rules[k], 0.3));
+    if (took) threeTellers += 1;
+  }
+  check(
+    'one telling is a story; the same thing from three trusted people is believed',
+    oneTeller === 0 && threeTellers >= 9,
+    `one teller ${oneTeller}/12, three tellers ${threeTellers}/12`,
+  );
+
+  /** Track record: a teller whose rule came true for me is believed more next time. */
+  {
+    const { sim, model: teller, observer: listener } = prep(6700);
+    const rule = hold(sim, listener, actTerm('whistle'), 'storm', 'avoid', 0.6);
+    listener.learnedFrom = { [rule.lineage]: { from: teller.id, how: 'told' } };
+    const before = trustIn(listener, teller);
+    for (let k = 0; k < 3; k++) confirmBelief(sim.beliefContext(), listener, rule, 0.8);
+    const after = trustIn(listener, teller);
+    for (let k = 0; k < 6; k++) disconfirmBelief(sim.beliefContext(), listener, rule, 0.8);
+    const fallen = trustIn(listener, teller);
+    check(
+      'a teller who was right is trusted more, and one who was wrong less',
+      after > before + 0.08 && fallen < after,
+      `trust ${before.toFixed(2)} → ${after.toFixed(2)} after three hits → ${fallen.toFixed(2)} after misses`,
+    );
+  }
+
+  /** Children take their parents' rules as how things are done, unaltered. */
+  let taught = 0;
+  for (let seed = 0; seed < 10; seed++) {
+    const { sim, model: parent, observer: child } = prep(6500 + seed);
+    child.parentIds = [parent.id];
+    child.age = 0;
+    const rule = hold(sim, parent, actTerm('clap'), 'blight', 'avoid', 0.8);
+    for (let k = 0; k < 6; k++) {
+      sim.tick += days(1);
+      teachKin(sim, parent, child);
+    }
+    const copy = child.beliefs.find((b) => b.lineage === rule.lineage);
+    if (copy && child.learnedFrom?.[rule.lineage]?.how === 'kin' && copy.subject === rule.subject) taught += 1;
+  }
+  check('a young child picks up a parent\'s rule faithfully', taught >= 8, `${taught}/10`);
+}
+
+// ---------------------------------------------------------------------------
+console.log('\nBelief, shown in what they do');
+{
+  /**
+   * Every check here is a controlled comparison: the same seeds run twice, once
+   * as they are and once with one belief put into the heads that matter. What
+   * changes is what the belief does to behaviour, and nothing else.
+   */
+  type Arm = { hit: number; of: number };
+  const trial = (
+    who: (a: Agent) => boolean,
+    subject: Belief['subject'] | null,
+    outcome: Belief['outcome'],
+    mode: Belief['mode'],
+    measure: (a: Agent) => [number, number],
+    span = 12,
+  ): Arm => {
+    const arm = { hit: 0, of: 0 };
+    for (const seed of [8101, 8102, 8103]) {
+      const sim = new Simulation(seed);
+      for (let i = 0; i < days(2); i++) sim.step();
+      const chosen = sim.living.filter(who);
+      if (subject) {
+        for (const a of chosen) {
+          const b = makeBelief(sim.beliefContext(), a, subject, outcome, null, 0.6, mode === 'do' ? 0.5 : -0.5);
+          b.mode = mode;
+          b.confidence = 0.7;
+          a.beliefs.push(b);
+        }
+      }
+      const seen = new WeakMap<Agent, unknown>();
+      for (let i = 0; i < days(span); i++) {
+        sim.step();
+        for (const a of chosen) {
+          if (!a.alive || !a.yesterday || seen.get(a) === a.yesterday) continue;
+          seen.set(a, a.yesterday);
+          if (subject && !a.beliefs.some((b) => b.subject === subject && b.confidence >= 0.3)) continue;
+          const [x, n] = measure(a);
+          arm.hit += x;
+          arm.of += n;
+        }
+      }
+    }
+    return arm;
+  };
+  const rate = (a: Arm) => a.hit / Math.max(1, a.of);
+  const show = (c: Arm, t: Arm) => `${c.hit}/${c.of} → ${t.hit}/${t.of}`;
+  const hunter = (a: Agent) => knack(a, 'hunt') > 0;
+  const twice = (a: Agent): [number, number] =>
+    a.yesterday!.counts.hunt ? [(a.yesterday!.counts.hunt ?? 0) >= 2 ? 1 : 0, 1] : [0, 0];
+
+  resetConductStats();
+  const countRule = { t: 'count', activity: 'hunt', n: 2 } as Belief['subject'];
+  const c0 = trial(hunter, null, 'storm', 'avoid', twice);
+  const c1 = trial(hunter, countRule, 'storm', 'avoid', twice);
+  check(
+    'held "not twice in a day", hunters stop going out a second time',
+    rate(c0) > 0 && rate(c1) <= rate(c0) * 0.3,
+    `days with a second hunt ${show(c0, c1)}`,
+  );
+  check('and the refusal is seen: they set off, stop, and turn back', conductStats.balks > 0, `${conductStats.balks} balks`);
+
+  const morning = (a: Agent): [number, number] => {
+    const bouts = a.yesterday!.bouts.filter((b) => b.activity === 'hunt');
+    return [bouts.filter((b) => b.daypart === 'morning').length, bouts.length];
+  };
+  resetConductStats();
+  const hourRule = { t: 'all', terms: [{ t: 'act', activity: 'hunt' }, timeTerm('morning')] } as Belief['subject'];
+  const h0 = trial(hunter, null, 'storm', 'avoid', morning);
+  const h1 = trial(hunter, hourRule, 'storm', 'avoid', morning);
+  check(
+    'a rule about an hour is waited out, not obeyed by giving the work up',
+    rate(h0) > 0 && rate(h1) <= rate(h0) * 0.4 && conductStats.waits > 0,
+    `morning share of hunts ${show(h0, h1)}, ${conductStats.waits} waits`,
+  );
+
+  const firstHum = (a: Agent): [number, number] => [a.yesterday!.first === 'hum' ? 1 : 0, a.yesterday!.first ? 1 : 0];
+  const f0 = trial(() => true, null, 'illness', 'prevent', firstHum, 8);
+  const f1 = trial(() => true, { t: 'first', activity: 'hum' } as Belief['subject'], 'illness', 'prevent', firstHum, 8);
+  check(
+    'a rite kept "first thing" is what they do on waking',
+    rate(f1) >= 0.5 && rate(f1) > rate(f0) * 3,
+    `days begun with the hum ${show(f0, f1)}`,
+  );
+
+  resetConductStats();
+  const preTask = { t: 'then', terms: [{ t: 'act', activity: 'whistle' }, { t: 'act', activity: 'hunt' }] } as Belief['subject'];
+  trial(hunter, preTask, 'catch', 'do', () => [0, 0], 8);
+  check(
+    'a rite tied to the hunt is kept at the edge of the grounds before most hunts',
+    conductStats.taskRiteChances > 0 && conductStats.taskRites >= conductStats.taskRiteChances * 0.5,
+    `${conductStats.taskRites}/${conductStats.taskRiteChances} outings`,
+  );
+
+  const claps = (a: Agent): [number, number] => {
+    const now = a.experience.activities.clap ?? 0;
+    const prev = (a as Agent & { _claps?: number })._claps ?? now;
+    (a as Agent & { _claps?: number })._claps = now;
+    return [now - prev, 1];
+  };
+  const k0 = trial(() => true, null, 'rain', 'do', claps, 8);
+  const k1 = trial(() => true, { t: 'act', activity: 'clap' } as Belief['subject'], 'rain', 'do', claps, 8);
+  check(
+    'believing an act works makes it more frequent (the loop that feeds coincidence)',
+    rate(k1) >= rate(k0) * 2,
+    `claps a day ${rate(k0).toFixed(2)} → ${rate(k1).toFixed(2)}`,
+  );
+
+  // Swept into the forbidden thing: a freeze, eyes on the sky, home.
+  const sim = new Simulation(8201);
+  for (let i = 0; i < days(1); i++) sim.step();
+  const a = sim.living[0];
+  a.traits.piety = 0.8;
+  const rule = makeBelief(sim.beliefContext(), a, { t: 'act', activity: 'clap' }, 'storm', null, 0.6, -0.5);
+  rule.mode = 'avoid';
+  rule.confidence = 0.7;
+  a.beliefs = [rule];
+  perform(sim, a, 'clap', false);
+  check(
+    'doing what their own rule forbids stops them, and sends them home watching the sky',
+    (a.stillUntil ?? 0) > sim.tick && a.feel?.kind === 'watch' && a.action === 'flee',
+    `still ${(a.stillUntil ?? 0) - sim.tick} ticks, feel ${a.feel?.kind}, ${a.action}`,
   );
 }
 

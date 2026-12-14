@@ -3,7 +3,7 @@ type: object
 cluster: world
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree
 entity: src/sim/time.ts
 ---
 
@@ -19,12 +19,15 @@ Every rate used to be a bare per-tick decimal - `0.0022` water drain, `0.004` fi
 
 The other half of the trap is which day you multiply by. The old day was 200 ticks; a rate's per-day value is `oldPerTick × 200`, not `× 480`. Half the constants in the first pass were converted against the new day and came out 2.4x too fast, which is subtle enough to look like a balance problem rather than an arithmetic one.
 
+**Time is also something a Vesk can be superstitious about.** The clock the villagers live by is here too, so that beliefs about *when* are judged against the same boundaries the narration uses: `timeOfDay` / `isNight` / `daylight` moved here from `context.ts` (which re-exports them); `daypartOf(tick)` names one of six parts — dawn, morning, midday, afternoon, dusk, night; `dayOf(tick)` numbers days with the boundary in the small hours (timeOfDay 0.2), so a night's fishing belongs to the evening it started in; and an 8-day moon, `moonAt` 0..1 and `moonPhase` (new / waxing / full / waning, two days each). The old `at_night` / `at_dawn` facets are gone — the hour is now a `time` leaf on the [Term](../belief/term.md), stamped on every [ActionRecord](../belief/action-record.md).
+
 ## Shape
 
 - `TICKS_PER_DAY` 480, `DAYS_PER_YEAR` 12, `TICKS_PER_YEAR`.
 - `perDay(x)` a per-day rate as per-tick; `days(n)` / `hours(n)` durations as ticks; `oncePer(n)` a "about once every n days" chance.
+- `DAY_OFFSET`, `timeOfDay`, `isNight`, `daylight`; `Daypart`, `DAYPARTS`, `daypartOf`; `dayOf`; `MOON_DAYS` 8, `MoonPhase`, `moonAt`, `moonPhase`.
 
-Citations: `src/sim/time.ts:25`, `:35`, `:38`, `src/sim/world.ts:22`
+Citations: `src/sim/time.ts:25`, `:35`, `:56`, `:83`, `:99`, `:122`
 
 ## Connected to
 
@@ -35,7 +38,8 @@ Citations: `src/sim/time.ts:25`, `:35`, `:38`, `src/sim/world.ts:22`
 
 ## If you change this
 
-- **Hits:** nothing, if every rate really is written through `perDay`/`days`. That is the point of it. A bare decimal anywhere in a per-tick path is a latent bug that only appears when this number moves.
+- **Hits (clock):** `daypartOf` / `dayOf` boundaries change what counts as "the same day" for `count` / `first` / `skip` beliefs and which hour a belief names; `MOON_DAYS` changes how often moon beliefs can be tested. Rerun the hunt-twice scenario in `test/mechanisms.ts`.
+- **Hits (rates):** nothing, if every rate really is written through `perDay`/`days`. That is the point of it. A bare decimal anywhere in a per-tick path is a latent bug that only appears when this number moves.
 - **Does not hit:** anything expressed as a probability *per event* rather than per tick - `superstitionRate`, `transmissionRate`, `mutationRate`. `naturalEventRate` looks like one of those and is not; it is per tick and must be derived.
 
 ## See

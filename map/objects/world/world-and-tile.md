@@ -3,7 +3,7 @@ type: object
 cluster: world
 universe: live
 status: verified
-verified: 2026-09-08 · main @ c838852 + working tree
+verified: 2026-12-13 · main @ 2417f5e + working tree (game/fish added; other line numbers not re-checked)
 entity: src/sim/world.ts
 ---
 
@@ -24,7 +24,8 @@ Sea level is a quantile of the generated height field, not a fixed number, so ev
 ## Shape
 
 - `World` — `tiles: Tile[]` (row-major, `WORLD_W = 48`, `WORLD_H = 30`), plus lookups (`at`, `atPos`, `inBounds`, `isWater`), queries (`randomLand`, `findFood`, `someShores`, `nearestShore`, `findSettlement`), and `splash()` for circular event effects.
-- `Tile` — `terrain: 'water' | 'sand' | 'grass' | 'forest' | 'rock'`, `height`, `moisture`, `food`, `scorch`, `timber`, `brack`.
+- `Tile` — `terrain: 'water' | 'sand' | 'grass' | 'forest' | 'rock'`, `height`, `moisture`, `food`, `scorch`, `timber`, `brack`, `game`, `fish`.
+- `game` regrows on land and `fish` in the shallows (`World.shallow`) inside the same sparse sweep (`world.ts:291`, `:313`); both are stocked from a coordinate hash, not the rng, so the same seed still makes the same island. See [game-and-fish](game-and-fish.md).
 
 Citations: `src/sim/world.ts:5`, `:8`, `:100`, `:172`, `:188`, `:201`; `src/sim/types.ts:3`, `:5`
 
